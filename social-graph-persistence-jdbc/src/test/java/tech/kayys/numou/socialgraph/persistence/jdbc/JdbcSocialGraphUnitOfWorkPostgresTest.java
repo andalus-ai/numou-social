@@ -204,7 +204,7 @@ class JdbcSocialGraphUnitOfWorkPostgresTest {
             tx.insertRelationship(relationship);
             tx.saveRelationshipIdempotency(new SocialRelationshipIdempotencyRecord(tenant,"follow-1","follow:"+actor+":"+target,relationship.id(),now));
             tx.appendRelationshipAudit(new SocialRelationshipAuditRecord(UUID.randomUUID(),tenant,relationship.id(),actor,"FOLLOW",true,false,false,"follow-1",now.plusSeconds(1)));
-            tx.appendRelationshipOutbox(new SocialRelationshipOutboxEvent(UUID.randomUUID(),tenant,actor,relationship.id(),relationship.version(),"social-graph.relationship.followed.v1",1,now.plusSeconds(1),"{\\"following\\":true}"));
+            tx.appendRelationshipOutbox(new SocialRelationshipOutboxEvent(UUID.randomUUID(),tenant,actor,relationship.id(),relationship.version(),"social-graph.relationship.followed.v1",1,now.plusSeconds(1),"{}"));
             return null;
         }).await().indefinitely();
         assertThat(uow.execute(tx -> tx.findRelationship(tenant,actor,target)).await().indefinitely()).contains(relationship);
