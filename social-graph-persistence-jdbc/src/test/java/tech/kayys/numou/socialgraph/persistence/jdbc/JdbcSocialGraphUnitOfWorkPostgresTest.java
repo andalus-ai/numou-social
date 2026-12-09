@@ -270,7 +270,7 @@ class JdbcSocialGraphUnitOfWorkPostgresTest {
         Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load().migrate();
         try (Connection connection = dataSource.getConnection();
              Statement statement = connection.createStatement()) {
-            statement.execute("TRUNCATE TABLE sg_outbox, sg_command_idempotency, sg_connection_audit, sg_connection CASCADE");
+            statement.execute("TRUNCATE TABLE sg_outbox, sg_relationship_command_idempotency, sg_relationship_audit, sg_relationship, sg_command_idempotency, sg_connection_audit, sg_connection CASCADE");
         }
     }
 
