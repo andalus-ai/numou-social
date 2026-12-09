@@ -9,6 +9,11 @@ import tech.kayys.numou.foundation.domain.tenant.TenantId;
 import tech.kayys.numou.socialgraph.domain.SocialConnection;
 import tech.kayys.numou.socialgraph.domain.SocialConnectionId;
 import tech.kayys.numou.socialgraph.domain.SocialConnectionStatus;
+import tech.kayys.numou.socialgraph.domain.SocialRelationship;
+import tech.kayys.numou.socialgraph.domain.SocialRelationshipId;
+import tech.kayys.numou.socialgraph.spi.SocialRelationshipIdempotencyRecord;
+import tech.kayys.numou.socialgraph.spi.SocialRelationshipAuditRecord;
+import tech.kayys.numou.socialgraph.spi.SocialRelationshipOutboxEvent;
 import tech.kayys.numou.socialgraph.spi.SocialGraphIdempotencyRecord;
 import tech.kayys.numou.socialgraph.spi.SocialGraphOutboxEvent;
 import tech.kayys.numou.socialgraph.spi.SocialGraphTransaction;
@@ -151,6 +156,45 @@ public class JdbcSocialGraphUnitOfWork implements SocialGraphUnitOfWork {
                     throw new SocialGraphOptimisticConflictException("Social connection changed concurrently");
                 }
             } catch (SQLException e) { throw persistenceFailure("update social connection", e); }
+        }
+
+        @Override public Optional<SocialRelationship> findRelationship(TenantId tenantId, PartyId source, PartyId target) {
+            String sql="SELECT * FROM sg_relationship WHERE tenant_id=? AND source_party_id=? AND target_party_id=?";
+            try(PreparedStatement ps=connection.prepareStatement(sql)){ps.setObject(1,tenantId.value());ps.setObject(2,source.value());ps.setObject(3,target.value());try(ResultSet rs=ps.executeQuery()){return rs.next()?Optional.of(readRelationship(rs)):Optional.empty();}}
+            catch(SQLException e){throw persistenceFailure("find directed relationship",e);}
+        }
+        @Override public void insertRelationship(SocialRelationship r) {
+            String sql="INSERT INTO sg_relationship(tenant_id,relationship_id,source_party_id,target_party_id,following,blocked,muted,created_at,updated_at,version) VALUES(?,?,?,?,?,?,?,?,?,?)";
+            try(PreparedStatement ps=connection.prepareStatement(sql)){ps.setObject(1,r.tenantId().value());ps.setObject(2,r.id().value());ps.setObject(3,r.sourcePartyId().value());ps.setObject(4,r.targetPartyId().value());ps.setBoolean(5,r.following());ps.setBoolean(6,r.blocked());ps.setBoolean(7,r.muted());ps.setTimestamp(8,Timestamp.from(r.createdAt()));ps.setTimestamp(9,Timestamp.from(r.updatedAt()));ps.setInt(10,r.version());ps.executeUpdate();}
+            catch(SQLException e){if("23505".equals(e.getSQLState()))throw new IllegalStateException("Directed social relationship already exists",e);throw persistenceFailure("insert directed relationship",e);}
+        }
+        @Override public void updateRelationship(SocialRelationship r,int expectedVersion) {
+            String sql="UPDATE sg_relationship SET following=?,blocked=?,muted=?,updated_at=?,version=? WHERE tenant_id=? AND relationship_id=? AND version=?";
+            try(PreparedStatement ps=connection.prepareStatement(sql)){ps.setBoolean(1,r.following());ps.setBoolean(2,r.blocked());ps.setBoolean(3,r.muted());ps.setTimestamp(4,Timestamp.from(r.updatedAt()));ps.setInt(5,r.version());ps.setObject(6,r.tenantId().value());ps.setObject(7,r.id().value());ps.setInt(8,expectedVersion);if(ps.executeUpdate()!=1)throw new SocialGraphOptimisticConflictException("Social relationship changed concurrently");}
+            catch(SQLException e){throw persistenceFailure("update directed relationship",e);}
+        }
+        @Override public Optional<SocialRelationshipIdempotencyRecord> findRelationshipIdempotency(TenantId tenantId,String key) {
+            String sql="SELECT command_fingerprint,relationship_id,created_at FROM sg_relationship_command_idempotency WHERE tenant_id=? AND idempotency_key=?";
+            try(PreparedStatement ps=connection.prepareStatement(sql)){ps.setObject(1,tenantId.value());ps.setString(2,key);try(ResultSet rs=ps.executeQuery()){if(!rs.next())return Optional.empty();return Optional.of(new SocialRelationshipIdempotencyRecord(tenantId,key,rs.getString(1),SocialRelationshipId.of(rs.getObject(2,UUID.class)),rs.getTimestamp(3).toInstant()));}}
+            catch(SQLException e){throw persistenceFailure("find relationship idempotency",e);}
+        }
+        @Override public void saveRelationshipIdempotency(SocialRelationshipIdempotencyRecord r) {
+            String sql="INSERT INTO sg_relationship_command_idempotency(tenant_id,idempotency_key,command_fingerprint,relationship_id,created_at) VALUES(?,?,?,?,?)";
+            try(PreparedStatement ps=connection.prepareStatement(sql)){ps.setObject(1,r.tenantId().value());ps.setString(2,r.key());ps.setString(3,r.fingerprint());ps.setObject(4,r.relationshipId().value());ps.setTimestamp(5,Timestamp.from(r.createdAt()));ps.executeUpdate();}
+            catch(SQLException e){throw persistenceFailure("save relationship idempotency",e);}
+        }
+        @Override public void appendRelationshipAudit(SocialRelationshipAuditRecord r) {
+            String sql="INSERT INTO sg_relationship_audit(audit_id,tenant_id,relationship_id,actor_party_id,action,following,blocked,muted,idempotency_key,occurred_at) VALUES(?,?,?,?,?,?,?,?,?,?)";
+            try(PreparedStatement ps=connection.prepareStatement(sql)){ps.setObject(1,r.auditId());ps.setObject(2,r.tenantId().value());ps.setObject(3,r.relationshipId().value());ps.setObject(4,r.actorPartyId().value());ps.setString(5,r.action());ps.setBoolean(6,r.following());ps.setBoolean(7,r.blocked());ps.setBoolean(8,r.muted());ps.setString(9,r.idempotencyKey());ps.setTimestamp(10,Timestamp.from(r.occurredAt()));ps.executeUpdate();}
+            catch(SQLException e){throw persistenceFailure("append relationship audit",e);}
+        }
+        @Override public void appendRelationshipOutbox(SocialRelationshipOutboxEvent e) {
+            String sql="INSERT INTO sg_outbox(event_id,tenant_id,actor_party_id,aggregate_id,aggregate_version,event_type,schema_version,occurred_at,payload) VALUES(?,?,?,?,?,?,?,?,CAST(? AS jsonb))";
+            try(PreparedStatement ps=connection.prepareStatement(sql)){ps.setObject(1,e.eventId());ps.setObject(2,e.tenantId().value());ps.setObject(3,e.actorPartyId().value());ps.setObject(4,e.aggregateId().value());ps.setInt(5,e.aggregateVersion());ps.setString(6,e.eventType());ps.setInt(7,e.schemaVersion());ps.setTimestamp(8,Timestamp.from(e.occurredAt()));ps.setString(9,e.payloadJson());ps.executeUpdate();}
+            catch(SQLException ex){throw persistenceFailure("append relationship outbox",ex);}
+        }
+        private static SocialRelationship readRelationship(ResultSet rs)throws SQLException {
+            return SocialRelationship.rehydrate(SocialRelationshipId.of(rs.getObject("relationship_id",UUID.class)),TenantId.of(rs.getObject("tenant_id",UUID.class)),new PartyId(rs.getObject("source_party_id",UUID.class)),new PartyId(rs.getObject("target_party_id",UUID.class)),rs.getBoolean("following"),rs.getBoolean("blocked"),rs.getBoolean("muted"),rs.getTimestamp("created_at").toInstant(),rs.getTimestamp("updated_at").toInstant(),rs.getInt("version"));
         }
 
         @Override
