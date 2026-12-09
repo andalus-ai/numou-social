@@ -33,9 +33,13 @@ No Neo4j code was found in this M1 source. PostgreSQL remains authoritative.
 - Changed the root aggregator's parent resolution from a relative path inside the old monorepo to the published Numou framework parent (`relativePath` is empty).
 - Added this provenance record and updated the repository README.
 
+## CI dependency bootstrap
+
+The initial standalone CI workflow checks out Numou Core at `caea2eadf58562b8655d310d909fcf3177f76c9e` and installs, in dependency order, the shared Maven parent, framework aggregator, Foundation and Ecosystem reactors. It then runs the Social Graph Maven reactor including the PostgreSQL/Testcontainers integration test. The pinned revision makes the dependency source reproducible; update it deliberately when Core contracts change.
+
 ## Verification status
 
-This is a source recovery, not a claim that the extracted repository builds. The historical implementation record states that its Maven reactor and PostgreSQL/Testcontainers verification were still pending at the time. The extracted repository must independently verify:
+This is a source recovery, not a claim that the extracted repository already builds. The historical implementation record states that its Maven reactor and PostgreSQL/Testcontainers verification were still pending at the time. The new CI workflow is the executable verification gate; its first run must pass before M1 is considered complete. The extracted repository must verify:
 
 1. Framework parent and Ecosystem artifact resolution from the configured package repository.
 2. Full Maven reactor compilation and unit tests.
