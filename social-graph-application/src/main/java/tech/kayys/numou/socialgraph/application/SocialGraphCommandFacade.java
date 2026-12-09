@@ -7,9 +7,11 @@ import tech.kayys.numou.foundation.domain.tenant.TenantId;
 import tech.kayys.numou.socialgraph.domain.SocialConnection;
 import tech.kayys.numou.socialgraph.domain.SocialConnectionId;
 
+import java.time.Clock;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
+import tech.kayys.numou.socialgraph.spi.SocialGraphUnitOfWork;
 
 /**
  * Trusted application entry point for Social Graph commands.
@@ -35,6 +37,30 @@ public final class SocialGraphCommandFacade {
     public SocialGraphCommandFacade(SocialGraphActorResolver actorResolver, SocialGraphService service) {
         this.actorResolver = Objects.requireNonNull(actorResolver, "actorResolver cannot be null");
         this.service = Objects.requireNonNull(service, "service cannot be null");
+    }
+
+    /**
+     * Public host-composition factory. Keeps the command service implementation
+     * package-private while allowing Security/Quarkus adapters to compose the
+     * capability without duplicating its application wiring.
+     *
+     * <p>All supplied ports must be trusted host adapters. In particular,
+     * {@code actorResolver} must resolve issuer/subject to a canonical Party
+     * within the requested tenant, and {@code authorization} must fail closed.</p>
+     */
+    public static SocialGraphCommandFacade compose(
+            SocialGraphUnitOfWork unitOfWork,
+            PartyDirectoryPort parties,
+            SocialGraphAuthorizationPort authorization,
+            SocialGraphActorResolver actorResolver,
+            Clock clock) {
+        Objects.requireNonNull(unitOfWork, "unitOfWork cannot be null");
+        Objects.requireNonNull(parties, "parties cannot be null");
+        Objects.requireNonNull(authorization, "authorization cannot be null");
+        Objects.requireNonNull(actorResolver, "actorResolver cannot be null");
+        Objects.requireNonNull(clock, "clock cannot be null");
+        return new SocialGraphCommandFacade(actorResolver,
+                new SocialGraphService(unitOfWork, parties, authorization, clock));
     }
 
     public Uni<SocialConnection> requestConnection(

@@ -47,6 +47,16 @@ mvn -B -ntp -f pom.xml -pl social-graph-persistence-jdbc -am verify
 
 The original source verification record explicitly did not claim an M1 build or PostgreSQL/Testcontainers pass. Treat the build above as the target command until it is run successfully in this extracted repository.
 
+## Security host integration
+
+Use `SocialGraphCommandFacade.compose(...)` to compose the M1 command service
+from trusted host ports without exposing the internal service implementation.
+See [Security integration contract](docs/SECURITY-INTEGRATION.md) for the
+verified-context requirements and the current cross-repository compatibility
+gates. The Security adapter is not yet enabled in its release reactor because
+its Follow/Block/Mute and relationship-read dependencies belong to later
+Social Graph milestones.
+
 ## Scope boundaries
 
 Social Graph owns social edges and their policy lifecycle. It does not own CRM customer/supplier relationships, organization membership, workforce employment, driver/fleet assignment, identity credentials, profiles, content feeds or community membership. Integrate those capabilities through public contracts; do not duplicate their aggregates.
