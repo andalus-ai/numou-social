@@ -39,7 +39,7 @@ Do not equate `UserId`, `PersonRef`, `OrganizationId`, driver IDs or other domai
 
 ## Build
 
-This repository uses the Numou framework parent and Ecosystem artifacts. Configure access to the repository/package source that publishes `tech.kayys.numou:numou-framework:0.1.0-SNAPSHOT` and the matching Ecosystem artifacts before running:
+This repository uses the Numou framework parent and Ecosystem artifacts. The GitHub Actions workflow bootstraps the required parent, Foundation and Ecosystem reactors from the pinned Numou Core source revision before verifying Social Graph. Run the same bootstrap sequence locally or configure equivalent published artifacts before running:
 
 ```bash
 mvn -B -ntp -f pom.xml -pl social-graph-persistence-jdbc -am verify
