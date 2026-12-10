@@ -10,6 +10,11 @@ import tech.kayys.numou.ecosystem.domain.party.PartyId;
 import tech.kayys.numou.foundation.domain.tenant.TenantId;
 import tech.kayys.numou.socialgraph.domain.SocialConnection;
 import tech.kayys.numou.socialgraph.domain.SocialConnectionId;
+import tech.kayys.numou.socialgraph.domain.SocialRelationship;
+import tech.kayys.numou.socialgraph.domain.SocialRelationshipId;
+import tech.kayys.numou.socialgraph.spi.SocialRelationshipIdempotencyRecord;
+import tech.kayys.numou.socialgraph.spi.SocialRelationshipAuditRecord;
+import tech.kayys.numou.socialgraph.spi.SocialRelationshipOutboxEvent;
 import tech.kayys.numou.socialgraph.spi.SocialGraphIdempotencyRecord;
 import tech.kayys.numou.socialgraph.spi.SocialGraphOutboxEvent;
 
@@ -189,6 +194,70 @@ class JdbcSocialGraphUnitOfWorkPostgresTest {
                 .await().indefinitely()).isPresent();
     }
 
+    @Test
+    void persistsRelationshipIdempotencyAuditAndOutboxAtomically() throws Exception {
+        DataSource ds=dataSource(); migrate(ds); JdbcSocialGraphUnitOfWork uow=new JdbcSocialGraphUnitOfWork(ds);
+        TenantId tenant=TenantId.generate(); PartyId actor=PartyId.generate(), target=PartyId.generate();
+        Instant now=Instant.parse("2026-12-09T00:00:00Z");
+        SocialRelationship relationship=SocialRelationship.create(SocialRelationshipId.generate(),tenant,actor,target,now).follow(now.plusSeconds(1));
+        uow.execute(tx -> {
+            tx.insertRelationship(relationship);
+            tx.saveRelationshipIdempotency(new SocialRelationshipIdempotencyRecord(tenant,"follow-1","follow:"+actor+":"+target,relationship.id(),now));
+            tx.appendRelationshipAudit(new SocialRelationshipAuditRecord(UUID.randomUUID(),tenant,relationship.id(),actor,"FOLLOW",true,false,false,"follow-1",now.plusSeconds(1)));
+            tx.appendRelationshipOutbox(new SocialRelationshipOutboxEvent(UUID.randomUUID(),tenant,actor,relationship.id(),relationship.version(),"social-graph.relationship.followed.v1",1,now.plusSeconds(1),"{}"));
+            return null;
+        }).await().indefinitely();
+        assertThat(uow.execute(tx -> tx.findRelationship(tenant,actor,target)).await().indefinitely()).contains(relationship);
+        assertThat(uow.execute(tx -> tx.findRelationshipIdempotency(tenant,"follow-1")).await().indefinitely()).isPresent();
+        assertThat(count(ds,"sg_relationship_audit")).isEqualTo(1);
+        assertThat(count(ds,"sg_outbox")).isEqualTo(1);
+    }
+
+    @Test
+    void relationshipWritesRollbackTogether() throws Exception {
+        DataSource ds=dataSource(); migrate(ds); JdbcSocialGraphUnitOfWork uow=new JdbcSocialGraphUnitOfWork(ds);
+        TenantId tenant=TenantId.generate(); PartyId actor=PartyId.generate(), target=PartyId.generate();
+        Instant now=Instant.parse("2026-12-09T00:00:00Z");
+        SocialRelationship relationship=SocialRelationship.create(SocialRelationshipId.generate(),tenant,actor,target,now);
+        assertThatThrownBy(() -> uow.execute(tx -> {
+            tx.insertRelationship(relationship);
+            tx.saveRelationshipIdempotency(new SocialRelationshipIdempotencyRecord(tenant,"rollback-follow","fingerprint",relationship.id(),now));
+            tx.appendRelationshipAudit(new SocialRelationshipAuditRecord(UUID.randomUUID(),tenant,relationship.id(),actor,"FOLLOW",false,false,false,"rollback-follow",now));
+            tx.appendRelationshipOutbox(new SocialRelationshipOutboxEvent(UUID.randomUUID(),tenant,actor,relationship.id(),0,"social-graph.relationship.created.v1",1,now,"{}"));
+            throw new IllegalStateException("rollback relationship command");
+        }).await().indefinitely()).isInstanceOf(IllegalStateException.class);
+        assertThat(uow.execute(tx -> tx.findRelationship(tenant,actor,target)).await().indefinitely()).isEmpty();
+        assertThat(uow.execute(tx -> tx.findRelationshipIdempotency(tenant,"rollback-follow")).await().indefinitely()).isEmpty();
+        assertThat(count(ds,"sg_relationship_audit")).isZero();
+        assertThat(count(ds,"sg_outbox")).isZero();
+    }
+
+    @Test
+    void relationshipUpdateUsesOptimisticVersionAndTenantScope() throws Exception {
+        DataSource ds=dataSource(); migrate(ds); JdbcSocialGraphUnitOfWork uow=new JdbcSocialGraphUnitOfWork(ds);
+        TenantId tenant=TenantId.generate(); PartyId actor=PartyId.generate(), target=PartyId.generate();
+        Instant now=Instant.parse("2026-12-09T00:00:00Z");
+        SocialRelationship original=SocialRelationship.create(SocialRelationshipId.generate(),tenant,actor,target,now);
+        uow.execute(tx->{tx.insertRelationship(original);return null;}).await().indefinitely();
+        SocialRelationship stored=uow.execute(tx->tx.findRelationship(tenant,actor,target).orElseThrow()).await().indefinitely();
+        SocialRelationship changed=stored.follow(now.plusSeconds(1));
+        uow.execute(tx->{tx.updateRelationship(changed,stored.version());return null;}).await().indefinitely();
+        assertThat(uow.execute(tx->tx.findRelationship(TenantId.generate(),actor,target)).await().indefinitely()).isEmpty();
+        assertThatThrownBy(()->uow.execute(tx->{tx.updateRelationship(original,0);return null;}).await().indefinitely())
+                .isInstanceOf(SocialGraphOptimisticConflictException.class);
+    }
+
+    @Test
+    void relationshipAuditIsAppendOnly() throws Exception {
+        DataSource ds=dataSource(); migrate(ds); JdbcSocialGraphUnitOfWork uow=new JdbcSocialGraphUnitOfWork(ds);
+        TenantId tenant=TenantId.generate(); PartyId actor=PartyId.generate(), target=PartyId.generate();
+        Instant now=Instant.parse("2026-12-09T00:00:00Z");
+        SocialRelationship relationship=SocialRelationship.create(SocialRelationshipId.generate(),tenant,actor,target,now);
+        uow.execute(tx->{tx.insertRelationship(relationship);tx.appendRelationshipAudit(new SocialRelationshipAuditRecord(UUID.randomUUID(),tenant,relationship.id(),actor,"MUTE",false,false,true,"mute-1",now));return null;}).await().indefinitely();
+        assertThatThrownBy(()->executeSql(ds,"UPDATE sg_relationship_audit SET action='TAMPERED' WHERE idempotency_key='mute-1'")).isInstanceOf(Exception.class);
+        assertThatThrownBy(()->executeSql(ds,"DELETE FROM sg_relationship_audit WHERE idempotency_key='mute-1'")).isInstanceOf(Exception.class);
+    }
+
     private DataSource dataSource() {
         PGSimpleDataSource source = new PGSimpleDataSource();
         source.setURL(POSTGRES.getJdbcUrl());
@@ -201,7 +270,7 @@ class JdbcSocialGraphUnitOfWorkPostgresTest {
         Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load().migrate();
         try (Connection connection = dataSource.getConnection();
              Statement statement = connection.createStatement()) {
-            statement.execute("TRUNCATE TABLE sg_outbox, sg_command_idempotency, sg_connection_audit, sg_connection CASCADE");
+            statement.execute("TRUNCATE TABLE sg_outbox, sg_relationship_command_idempotency, sg_relationship_audit, sg_relationship, sg_command_idempotency, sg_connection_audit, sg_connection CASCADE");
         }
     }
 

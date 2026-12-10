@@ -1,0 +1,6 @@
+package tech.kayys.numou.socialgraph.spi;
+import tech.kayys.numou.ecosystem.domain.party.PartyId; import tech.kayys.numou.foundation.domain.tenant.TenantId; import tech.kayys.numou.socialgraph.domain.SocialRelationshipId; import java.time.Instant; import java.util.Objects; import java.util.UUID;
+/** Append-only audit of one directed relationship state transition. */
+public record SocialRelationshipAuditRecord(UUID auditId,TenantId tenantId,SocialRelationshipId relationshipId,PartyId actorPartyId,String action,boolean following,boolean blocked,boolean muted,String idempotencyKey,Instant occurredAt) {
+ public SocialRelationshipAuditRecord { Objects.requireNonNull(auditId); Objects.requireNonNull(tenantId); Objects.requireNonNull(relationshipId); Objects.requireNonNull(actorPartyId); if(action==null||action.isBlank()||action.length()>32) throw new IllegalArgumentException("Invalid action"); if(idempotencyKey==null||idempotencyKey.isBlank()) throw new IllegalArgumentException("idempotencyKey is required"); Objects.requireNonNull(occurredAt); }
+}
