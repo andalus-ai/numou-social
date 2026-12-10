@@ -9,6 +9,7 @@ import tech.kayys.numou.foundation.domain.tenant.TenantId;
 import tech.kayys.numou.socialgraph.domain.SocialConnection;
 import tech.kayys.numou.socialgraph.domain.SocialConnectionId;
 import tech.kayys.numou.socialgraph.domain.SocialConnectionStatus;
+<<<<<<< HEAD
 import tech.kayys.numou.socialgraph.domain.SocialRelationship;
 import tech.kayys.numou.socialgraph.domain.SocialRelationshipId;
 import tech.kayys.numou.socialgraph.domain.SocialRelationshipStatus;
@@ -17,6 +18,10 @@ import tech.kayys.numou.socialgraph.spi.SocialGraphIdempotencyRecord;
 import tech.kayys.numou.socialgraph.spi.SocialGraphOutboxEvent;
 import tech.kayys.numou.socialgraph.spi.SocialRelationshipIdempotencyRecord;
 import tech.kayys.numou.socialgraph.spi.SocialRelationshipAuditRecord;
+=======
+import tech.kayys.numou.socialgraph.spi.SocialGraphIdempotencyRecord;
+import tech.kayys.numou.socialgraph.spi.SocialGraphOutboxEvent;
+>>>>>>> 1887bd3df925414c1c798bc141daeec82a2d2444
 import tech.kayys.numou.socialgraph.spi.SocialGraphTransaction;
 import tech.kayys.numou.socialgraph.spi.SocialGraphUnitOfWork;
 
@@ -27,7 +32,10 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.util.Objects;
+<<<<<<< HEAD
 import java.util.Map;
+=======
+>>>>>>> 1887bd3df925414c1c798bc141daeec82a2d2444
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
@@ -84,6 +92,7 @@ public class JdbcSocialGraphUnitOfWork implements SocialGraphUnitOfWork {
         private Transaction(Connection connection) { this.connection = connection; }
 
         @Override
+<<<<<<< HEAD
         public Optional<SocialRelationship> findRelationship(TenantId tenantId, SocialRelationshipId id) {
             String sql = "SELECT * FROM sg_relationship WHERE tenant_id = ? AND relationship_id = ?";
             try (PreparedStatement ps = connection.prepareStatement(sql)) {
@@ -231,6 +240,8 @@ public class JdbcSocialGraphUnitOfWork implements SocialGraphUnitOfWork {
         }
 
         @Override
+=======
+>>>>>>> 1887bd3df925414c1c798bc141daeec82a2d2444
         public Optional<SocialConnection> findConnection(TenantId tenantId, SocialConnectionId id) {
             String sql = "SELECT * FROM sg_connection WHERE tenant_id = ? AND connection_id = ?";
             try (PreparedStatement ps = connection.prepareStatement(sql)) {
@@ -308,6 +319,7 @@ public class JdbcSocialGraphUnitOfWork implements SocialGraphUnitOfWork {
         }
 
         @Override
+<<<<<<< HEAD
         public Optional<SocialRelationshipIdempotencyRecord> findRelationshipIdempotency(TenantId tenantId, String key) {
             String sql = "SELECT command_fingerprint, relationship_id, created_at "
                     + "FROM sg_relationship_command_idempotency WHERE tenant_id = ? AND idempotency_key = ?";
@@ -357,6 +369,8 @@ public class JdbcSocialGraphUnitOfWork implements SocialGraphUnitOfWork {
         }
 
         @Override
+=======
+>>>>>>> 1887bd3df925414c1c798bc141daeec82a2d2444
         public Optional<SocialGraphIdempotencyRecord> findIdempotency(TenantId tenantId, String key) {
             String sql = "SELECT command_fingerprint, connection_id, created_at FROM sg_command_idempotency "
                     + "WHERE tenant_id = ? AND idempotency_key = ?";
@@ -407,12 +421,18 @@ public class JdbcSocialGraphUnitOfWork implements SocialGraphUnitOfWork {
 
         @Override
         public void appendOutbox(SocialGraphOutboxEvent event) {
+<<<<<<< HEAD
             String sql = "INSERT INTO sg_outbox (event_id, tenant_id, actor_party_id, aggregate_type, aggregate_id, aggregate_version, event_type, "
                     + "schema_version, occurred_at, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb))";
+=======
+            String sql = "INSERT INTO sg_outbox (event_id, tenant_id, actor_party_id, aggregate_id, aggregate_version, event_type, "
+                    + "schema_version, occurred_at, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb))";
+>>>>>>> 1887bd3df925414c1c798bc141daeec82a2d2444
             try (PreparedStatement ps = connection.prepareStatement(sql)) {
                 ps.setObject(1, event.eventId());
                 ps.setObject(2, event.tenantId().value());
                 ps.setObject(3, event.actorPartyId().value());
+<<<<<<< HEAD
                 ps.setString(4, event.aggregateType());
                 ps.setObject(5, event.aggregateId());
                 ps.setInt(6, event.aggregateVersion());
@@ -420,6 +440,14 @@ public class JdbcSocialGraphUnitOfWork implements SocialGraphUnitOfWork {
                 ps.setInt(8, event.schemaVersion());
                 ps.setTimestamp(9, Timestamp.from(event.occurredAt()));
                 ps.setString(10, event.payloadJson());
+=======
+                ps.setObject(4, event.aggregateId().value());
+                ps.setInt(5, event.aggregateVersion());
+                ps.setString(6, event.eventType());
+                ps.setInt(7, event.schemaVersion());
+                ps.setTimestamp(8, Timestamp.from(event.occurredAt()));
+                ps.setString(9, event.payloadJson());
+>>>>>>> 1887bd3df925414c1c798bc141daeec82a2d2444
                 ps.executeUpdate();
             } catch (SQLException e) { throw persistenceFailure("append social graph outbox event", e); }
         }

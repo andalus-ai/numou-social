@@ -19,6 +19,7 @@
     <!-- Flyway 10+ ships PostgreSQL support as a separate database module. -->
     <dependency><groupId>org.flywaydb</groupId><artifactId>flyway-database-postgresql</artifactId></dependency>
   </dependencies>
+<<<<<<< HEAD
     <build>
         <plugins>
             <plugin>
@@ -34,4 +35,6 @@
             </plugin>
         </plugins>
     </build>
+=======
+>>>>>>> 1887bd3df925414c1c798bc141daeec82a2d2444
 </project>

@@ -6,11 +6,14 @@ import tech.kayys.numou.foundation.domain.tenant.TenantId;
 import tech.kayys.numou.socialgraph.domain.SocialConnection;
 import tech.kayys.numou.socialgraph.domain.SocialConnectionId;
 import tech.kayys.numou.socialgraph.domain.SocialConnectionStatus;
+<<<<<<< HEAD
 import tech.kayys.numou.socialgraph.domain.SocialRelationship;
 import tech.kayys.numou.socialgraph.domain.SocialRelationshipId;
 import tech.kayys.numou.socialgraph.domain.SocialRelationshipType;
 import tech.kayys.numou.socialgraph.spi.SocialRelationshipIdempotencyRecord;
 import tech.kayys.numou.socialgraph.spi.SocialRelationshipAuditRecord;
+=======
+>>>>>>> 1887bd3df925414c1c798bc141daeec82a2d2444
 import tech.kayys.numou.socialgraph.spi.SocialGraphAuditRecord;
 import tech.kayys.numou.socialgraph.spi.SocialGraphIdempotencyRecord;
 import tech.kayys.numou.socialgraph.spi.SocialGraphOutboxEvent;
@@ -91,6 +94,7 @@ final class SocialGraphService {
                 "social-graph.connection.removed.v1");
     }
 
+<<<<<<< HEAD
     Uni<SocialRelationship> follow(SocialGraphActor actor, PartyId target, String key) {
         return relationshipCommand(actor, target, SocialRelationshipType.FOLLOW, "FOLLOW", key, true);
     }
@@ -185,6 +189,8 @@ final class SocialGraphService {
                 "social-graph.relationship." + eventName + ".v1", 1, occurredAt, payload));
     }
 
+=======
+>>>>>>> 1887bd3df925414c1c798bc141daeec82a2d2444
     private Uni<SocialConnection> transition(SocialGraphActor actor, SocialConnectionId id, String key,
             String operation, Transition transition, String eventType) {
         Objects.requireNonNull(actor, "actor cannot be null");
