@@ -3,15 +3,10 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
   <parent>
-<<<<<<< HEAD
-    <groupId>tech.kayys.numou</groupId><artifactId>numou-framework</artifactId><version>0.1.0-SNAPSHOT</version>
-    <relativePath>../pom.xml</relativePath>
-=======
     <groupId>tech.kayys.numou</groupId>
     <artifactId>numou-framework</artifactId>
     <version>0.1.0-SNAPSHOT</version>
     <relativePath/>
->>>>>>> 1887bd3df925414c1c798bc141daeec82a2d2444
   </parent>
   <artifactId>numou-social-graph</artifactId>
   <packaging>pom</packaging>
@@ -22,8 +17,4 @@
     <module>social-graph-application</module>
     <module>social-graph-persistence-jdbc</module>
   </modules>
-<<<<<<< HEAD
 </project>
-=======
-</project>
->>>>>>> 1887bd3df925414c1c798bc141daeec82a2d2444

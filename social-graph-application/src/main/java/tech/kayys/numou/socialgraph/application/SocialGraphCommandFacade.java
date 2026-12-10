@@ -6,7 +6,6 @@ import tech.kayys.numou.ecosystem.domain.party.PartyId;
 import tech.kayys.numou.foundation.domain.tenant.TenantId;
 import tech.kayys.numou.socialgraph.domain.SocialConnection;
 import tech.kayys.numou.socialgraph.domain.SocialConnectionId;
-<<<<<<< HEAD
 import tech.kayys.numou.socialgraph.domain.SocialRelationship;
 import tech.kayys.numou.socialgraph.spi.SocialGraphUnitOfWork;
 
@@ -14,14 +13,6 @@ import java.time.Clock;
 
 import java.util.Objects;
 import java.util.function.Function;
-=======
-
-import java.time.Clock;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.function.Function;
-import tech.kayys.numou.socialgraph.spi.SocialGraphUnitOfWork;
->>>>>>> 1887bd3df925414c1c798bc141daeec82a2d2444
 
 /**
  * Trusted application entry point for Social Graph commands.
@@ -44,26 +35,10 @@ public final class SocialGraphCommandFacade {
     private final SocialGraphActorResolver actorResolver;
     private final SocialGraphService service;
 
-<<<<<<< HEAD
     /**
      * Creates the application facade while keeping the command service package-private.
      * Infrastructure hosts compose through this factory rather than depending on
      * the service implementation or weakening its visibility.
-=======
-    public SocialGraphCommandFacade(SocialGraphActorResolver actorResolver, SocialGraphService service) {
-        this.actorResolver = Objects.requireNonNull(actorResolver, "actorResolver cannot be null");
-        this.service = Objects.requireNonNull(service, "service cannot be null");
-    }
-
-    /**
-     * Public host-composition factory. Keeps the command service implementation
-     * package-private while allowing Security/Quarkus adapters to compose the
-     * capability without duplicating its application wiring.
-     *
-     * <p>All supplied ports must be trusted host adapters. In particular,
-     * {@code actorResolver} must resolve issuer/subject to a canonical Party
-     * within the requested tenant, and {@code authorization} must fail closed.</p>
->>>>>>> 1887bd3df925414c1c798bc141daeec82a2d2444
      */
     public static SocialGraphCommandFacade compose(
             SocialGraphUnitOfWork unitOfWork,
@@ -71,7 +46,6 @@ public final class SocialGraphCommandFacade {
             SocialGraphAuthorizationPort authorization,
             SocialGraphActorResolver actorResolver,
             Clock clock) {
-<<<<<<< HEAD
         SocialGraphService service = new SocialGraphService(unitOfWork, parties, authorization, clock);
         return new SocialGraphCommandFacade(actorResolver, service);
     }
@@ -79,15 +53,6 @@ public final class SocialGraphCommandFacade {
     public SocialGraphCommandFacade(SocialGraphActorResolver actorResolver, SocialGraphService service) {
         this.actorResolver = Objects.requireNonNull(actorResolver, "actorResolver cannot be null");
         this.service = Objects.requireNonNull(service, "service cannot be null");
-=======
-        Objects.requireNonNull(unitOfWork, "unitOfWork cannot be null");
-        Objects.requireNonNull(parties, "parties cannot be null");
-        Objects.requireNonNull(authorization, "authorization cannot be null");
-        Objects.requireNonNull(actorResolver, "actorResolver cannot be null");
-        Objects.requireNonNull(clock, "clock cannot be null");
-        return new SocialGraphCommandFacade(actorResolver,
-                new SocialGraphService(unitOfWork, parties, authorization, clock));
->>>>>>> 1887bd3df925414c1c798bc141daeec82a2d2444
     }
 
     public Uni<SocialConnection> requestConnection(
@@ -125,7 +90,6 @@ public final class SocialGraphCommandFacade {
                 actor -> service.removeConnection(actor, connectionId, idempotencyKey));
     }
 
-<<<<<<< HEAD
     public Uni<SocialRelationship> follow(TenantId tenant, IdentitySubjectRef subject, PartyId target, String key) {
         return withActor(tenant, subject, actor -> service.follow(actor, target, key));
     }
@@ -150,8 +114,6 @@ public final class SocialGraphCommandFacade {
         return withActor(tenant, subject, actor -> service.unmute(actor, target, key));
     }
 
-=======
->>>>>>> 1887bd3df925414c1c798bc141daeec82a2d2444
     private <T> Uni<T> withActor(
             TenantId trustedTenant, IdentitySubjectRef authenticatedSubject,
             Function<SocialGraphActor, Uni<T>> command) {
