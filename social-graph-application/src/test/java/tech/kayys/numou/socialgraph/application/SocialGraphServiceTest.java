@@ -6,15 +6,12 @@ import tech.kayys.numou.ecosystem.domain.party.PartyId;
 import tech.kayys.numou.foundation.domain.tenant.TenantId;
 import tech.kayys.numou.socialgraph.domain.SocialConnection;
 import tech.kayys.numou.socialgraph.domain.SocialConnectionId;
-<<<<<<< HEAD
 import tech.kayys.numou.socialgraph.domain.SocialRelationship;
 import tech.kayys.numou.socialgraph.domain.SocialRelationshipId;
 import tech.kayys.numou.socialgraph.domain.SocialRelationshipStatus;
 import tech.kayys.numou.socialgraph.domain.SocialRelationshipType;
 import tech.kayys.numou.socialgraph.spi.SocialRelationshipIdempotencyRecord;
 import tech.kayys.numou.socialgraph.spi.SocialRelationshipAuditRecord;
-=======
->>>>>>> 1887bd3df925414c1c798bc141daeec82a2d2444
 import tech.kayys.numou.socialgraph.spi.SocialGraphIdempotencyRecord;
 import tech.kayys.numou.socialgraph.spi.SocialGraphOutboxEvent;
 import tech.kayys.numou.socialgraph.spi.SocialGraphTransaction;
@@ -124,7 +121,6 @@ class SocialGraphServiceTest {
         assertThat(uow.idempotency).isEmpty();
     }
 
-<<<<<<< HEAD
     @Test
     void directedRelationshipCommandsAreIdempotentAndAudited() {
         SocialGraphActor actor = new SocialGraphActor(tenant, requester);
@@ -200,10 +196,6 @@ class SocialGraphServiceTest {
         private final Map<SocialRelationshipId, SocialRelationship> relationships = new HashMap<>();
         private final Map<String, SocialRelationshipIdempotencyRecord> relationshipIdempotency = new HashMap<>();
         private final java.util.List<SocialRelationshipAuditRecord> relationshipAudits = new java.util.ArrayList<>();
-=======
-    private static final class MemoryUnitOfWork implements SocialGraphUnitOfWork {
-        private final Map<SocialConnectionId, SocialConnection> connections = new HashMap<>();
->>>>>>> 1887bd3df925414c1c798bc141daeec82a2d2444
         private final Map<String, SocialGraphIdempotencyRecord> idempotency = new HashMap<>();
         private final Map<UUID, SocialGraphOutboxEvent> events = new HashMap<>();
         private final java.util.List<tech.kayys.numou.socialgraph.spi.SocialGraphAuditRecord> audits = new java.util.ArrayList<>();
@@ -211,7 +203,6 @@ class SocialGraphServiceTest {
         @Override
         public <T> Uni<T> execute(java.util.function.Function<SocialGraphTransaction, T> work) {
             return Uni.createFrom().item(() -> work.apply(new SocialGraphTransaction() {
-<<<<<<< HEAD
                 @Override public Optional<SocialRelationship> findRelationship(TenantId tenant, SocialRelationshipId id) {
                     return Optional.ofNullable(relationships.get(id)).filter(r -> r.tenantId().equals(tenant));
                 }
@@ -242,8 +233,6 @@ class SocialGraphServiceTest {
                 @Override public void appendRelationshipAudit(SocialRelationshipAuditRecord record) {
                     relationshipAudits.add(record);
                 }
-=======
->>>>>>> 1887bd3df925414c1c798bc141daeec82a2d2444
                 @Override public Optional<SocialConnection> findConnection(TenantId tenant, SocialConnectionId id) {
                     return Optional.ofNullable(connections.get(id)).filter(c -> c.tenantId().equals(tenant));
                 }
