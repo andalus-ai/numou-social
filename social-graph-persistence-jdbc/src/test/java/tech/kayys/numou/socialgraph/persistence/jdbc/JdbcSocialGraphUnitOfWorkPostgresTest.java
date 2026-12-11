@@ -10,7 +10,6 @@ import tech.kayys.numou.ecosystem.domain.party.PartyId;
 import tech.kayys.numou.foundation.domain.tenant.TenantId;
 import tech.kayys.numou.socialgraph.domain.SocialConnection;
 import tech.kayys.numou.socialgraph.domain.SocialConnectionId;
-<<<<<<< HEAD
 import tech.kayys.numou.socialgraph.domain.SocialRelationship;
 import tech.kayys.numou.socialgraph.domain.SocialRelationshipId;
 import tech.kayys.numou.socialgraph.domain.SocialRelationshipType;
@@ -18,20 +17,13 @@ import tech.kayys.numou.socialgraph.spi.SocialGraphIdempotencyRecord;
 import tech.kayys.numou.socialgraph.spi.SocialGraphOutboxEvent;
 import tech.kayys.numou.socialgraph.spi.SocialRelationshipIdempotencyRecord;
 import tech.kayys.numou.socialgraph.spi.SocialRelationshipAuditRecord;
-=======
-import tech.kayys.numou.socialgraph.spi.SocialGraphIdempotencyRecord;
-import tech.kayys.numou.socialgraph.spi.SocialGraphOutboxEvent;
->>>>>>> 1887bd3df925414c1c798bc141daeec82a2d2444
 
 import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.time.Instant;
 import java.util.UUID;
-<<<<<<< HEAD
 import java.util.Optional;
-=======
->>>>>>> 1887bd3df925414c1c798bc141daeec82a2d2444
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -42,7 +34,6 @@ class JdbcSocialGraphUnitOfWorkPostgresTest {
     private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
 
     @Test
-<<<<<<< HEAD
     void persistsRelationshipsWithTenantIsolationAndOptimisticRemoval() throws Exception {
         DataSource dataSource = dataSource();
         migrate(dataSource);
@@ -148,8 +139,6 @@ class JdbcSocialGraphUnitOfWorkPostgresTest {
     }
 
     @Test
-=======
->>>>>>> 1887bd3df925414c1c798bc141daeec82a2d2444
     void commitsConnectionIdempotencyAndOutboxAtomically() throws Exception {
         DataSource dataSource = dataSource();
         migrate(dataSource);
@@ -292,7 +281,6 @@ class JdbcSocialGraphUnitOfWorkPostgresTest {
     }
 
     @Test
-<<<<<<< HEAD
     void samePartyPairAndConnectionIdRemainIsolatedAcrossTenants() throws Exception {
         DataSource dataSource = dataSource();
         migrate(dataSource);
@@ -354,8 +342,6 @@ class JdbcSocialGraphUnitOfWorkPostgresTest {
     }
 
     @Test
-=======
->>>>>>> 1887bd3df925414c1c798bc141daeec82a2d2444
     void canonicalPairOrderingMatchesPostgresUuidOrderingAndSupportsReverseLookup() throws Exception {
         DataSource dataSource = dataSource();
         migrate(dataSource);
@@ -387,11 +373,7 @@ class JdbcSocialGraphUnitOfWorkPostgresTest {
         Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load().migrate();
         try (Connection connection = dataSource.getConnection();
              Statement statement = connection.createStatement()) {
-<<<<<<< HEAD
             statement.execute("TRUNCATE TABLE sg_outbox, sg_command_idempotency, sg_connection_audit, sg_connection, sg_relationship CASCADE");
-=======
-            statement.execute("TRUNCATE TABLE sg_outbox, sg_command_idempotency, sg_connection_audit, sg_connection CASCADE");
->>>>>>> 1887bd3df925414c1c798bc141daeec82a2d2444
         }
     }
 
