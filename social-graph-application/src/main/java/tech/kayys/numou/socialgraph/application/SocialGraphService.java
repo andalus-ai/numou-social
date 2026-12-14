@@ -124,51 +124,70 @@ final class SocialGraphService {
         return authorize(actor, SocialGraphAuthorizationAction.MANAGE_RELATIONSHIP)
                 .flatMap(ignored -> requireActive(actor.partyId())).flatMap(actorActive -> {
             if (!actorActive) return failure("Authenticated Party does not exist or is not active");
-            return requireActive(target).flatMap(targetActive -> {
-                if (!targetActive) return failure("Target Party does not exist or is not active");
-                return unitOfWork.execute(tx -> {
-                    var prior = tx.findRelationshipIdempotency(actor.tenantId(), key);
-                    if (prior.isPresent()) {
-                        SocialRelationshipIdempotencyRecord record = prior.get();
-                        if (!record.fingerprint().equals(fingerprint)) {
-                            throw new IllegalStateException("Idempotency key was already used for a different command");
-                        }
-                        return tx.findRelationship(actor.tenantId(), record.relationshipId())
-                                .orElseThrow(() -> new IllegalStateException("Idempotent relationship result no longer exists"));
-                    }
 
-                    Instant now = clock.instant();
-                    SocialRelationship result;
-                    if (create) {
-                        var existing = tx.findActiveRelationship(actor.tenantId(), type, actor.partyId(), target);
-                        if (existing.isPresent()) {
-                            result = existing.get();
+            // Authenticate/authorize first, then replay before consulting mutable target state.
+            return unitOfWork.execute(tx -> {
+                tx.lockRelationshipIdempotency(actor.tenantId(), key);
+                return tx.findRelationshipIdempotency(actor.tenantId(), key)
+                        .map(record -> replayRelationship(tx, actor.tenantId(), fingerprint, record));
+            }).flatMap(prior -> {
+                if (prior.isPresent()) return Uni.createFrom().item(prior.get());
+
+                return requireActive(target).flatMap(targetActive -> {
+                    if (!targetActive) return failure("Target Party does not exist or is not active");
+                    return unitOfWork.execute(tx -> {
+                        // Serialize same-key commands inside the write transaction. A concurrent
+                        // request that passed the preflight lookup will observe the committed result here.
+                        tx.lockRelationshipIdempotency(actor.tenantId(), key);
+                        var existingRecord = tx.findRelationshipIdempotency(actor.tenantId(), key);
+                        if (existingRecord.isPresent()) {
+                            return replayRelationship(tx, actor.tenantId(), fingerprint, existingRecord.get());
+                        }
+
+                        Instant now = clock.instant();
+                        SocialRelationship result;
+                        if (create) {
+                            var existing = tx.findActiveRelationship(actor.tenantId(), type, actor.partyId(), target);
+                            if (existing.isPresent()) {
+                                // A state-setting no-op is idempotently recorded, but is not a new
+                                // domain transition and must not emit another audit/outbox event.
+                                result = existing.get();
+                            } else {
+                                result = SocialRelationship.create(SocialRelationshipId.generate(), actor.tenantId(),
+                                        type, actor.partyId(), target, now, now, null, "manual", java.util.Map.of());
+                                tx.insertRelationship(result);
+                                appendRelationshipEvent(tx, result, actor.partyId(), action, now);
+                                tx.appendRelationshipAudit(new SocialRelationshipAuditRecord(
+                                        UUID.randomUUID(), actor.tenantId(), result.id(), actor.partyId(),
+                                        action, key, now));
+                            }
                         } else {
-                            result = SocialRelationship.create(SocialRelationshipId.generate(), actor.tenantId(),
-                                    type, actor.partyId(), target, now, now, null, "manual", java.util.Map.of());
-                            tx.insertRelationship(result);
+                            SocialRelationship current = tx.findActiveRelationship(
+                                    actor.tenantId(), type, actor.partyId(), target)
+                                    .orElseThrow(() -> new IllegalStateException("Active directed relationship was not found"));
+                            result = current.remove(actor.partyId(), now);
+                            tx.updateRelationship(result, current.version());
                             appendRelationshipEvent(tx, result, actor.partyId(), action, now);
                             tx.appendRelationshipAudit(new SocialRelationshipAuditRecord(
                                     UUID.randomUUID(), actor.tenantId(), result.id(), actor.partyId(),
                                     action, key, now));
                         }
-                    } else {
-                        SocialRelationship current = tx.findActiveRelationship(
-                                actor.tenantId(), type, actor.partyId(), target)
-                                .orElseThrow(() -> new IllegalStateException("Active directed relationship was not found"));
-                        result = current.remove(actor.partyId(), now);
-                        tx.updateRelationship(result, current.version());
-                        appendRelationshipEvent(tx, result, actor.partyId(), action, now);
-                        tx.appendRelationshipAudit(new SocialRelationshipAuditRecord(
-                                UUID.randomUUID(), actor.tenantId(), result.id(), actor.partyId(),
-                                action, key, now));
-                    }
-                    tx.saveRelationshipIdempotency(new SocialRelationshipIdempotencyRecord(
-                            actor.tenantId(), key, fingerprint, result.id(), now));
-                    return result;
+                        tx.saveRelationshipIdempotency(new SocialRelationshipIdempotencyRecord(
+                                actor.tenantId(), key, fingerprint, result.id(), now));
+                        return result;
+                    });
                 });
             });
         });
+    }
+
+    private static SocialRelationship replayRelationship(SocialGraphTransaction tx, TenantId tenantId,
+            String fingerprint, SocialRelationshipIdempotencyRecord record) {
+        if (!record.fingerprint().equals(fingerprint)) {
+            throw new IllegalStateException("Idempotency key was already used for a different command");
+        }
+        return tx.findRelationship(tenantId, record.relationshipId())
+                .orElseThrow(() -> new IllegalStateException("Idempotent relationship result no longer exists"));
     }
 
     private static void appendRelationshipEvent(SocialGraphTransaction tx, SocialRelationship relationship,

@@ -183,6 +183,39 @@ class SocialGraphServiceTest {
     }
 
     @Test
+    void replaySucceedsWhenTargetBecomesInactiveAfterOriginalCommand() {
+        java.util.concurrent.atomic.AtomicBoolean targetActive = new java.util.concurrent.atomic.AtomicBoolean(true);
+        SocialGraphService changingDirectory = new SocialGraphService(
+                uow, party -> Uni.createFrom().item(party.equals(requester) || targetActive.get()),
+                (actor, action) -> {}, Clock.fixed(Instant.parse("2026-11-04T00:00:00Z"), ZoneOffset.UTC));
+        SocialGraphActor actor = new SocialGraphActor(tenant, requester);
+
+        SocialRelationship first = changingDirectory.follow(actor, recipient, "inactive-target-replay")
+                .await().indefinitely();
+        targetActive.set(false);
+        SocialRelationship replay = changingDirectory.follow(actor, recipient, "inactive-target-replay")
+                .await().indefinitely();
+
+        assertThat(replay.id()).isEqualTo(first.id());
+        assertThat(uow.relationships).hasSize(1);
+        assertThat(uow.events).hasSize(1);
+        assertThat(uow.relationshipAudits).hasSize(1);
+    }
+
+    @Test
+    void repeatedCreateStateDoesNotEmitDuplicateAuditOrOutbox() {
+        SocialGraphActor actor = new SocialGraphActor(tenant, requester);
+        SocialRelationship first = service.follow(actor, recipient, "follow-create-first").await().indefinitely();
+        SocialRelationship noOp = service.follow(actor, recipient, "follow-create-noop").await().indefinitely();
+
+        assertThat(noOp.id()).isEqualTo(first.id());
+        assertThat(uow.relationships).hasSize(1);
+        assertThat(uow.relationshipIdempotency).hasSize(2);
+        assertThat(uow.events).hasSize(1);
+        assertThat(uow.relationshipAudits).hasSize(1);
+    }
+
+    @Test
     void relationshipIdempotencyKeyCannotBeReusedForAnotherCommand() {
         service.follow(new SocialGraphActor(tenant, requester), recipient, "relationship-shared")
                 .await().indefinitely();
