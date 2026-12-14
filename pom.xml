@@ -11,6 +11,13 @@
   <artifactId>numou-social-graph</artifactId>
   <packaging>pom</packaging>
   <name>Numou Social Graph</name>
+
+  <!-- Keep this capability aligned with the Quarkus 4 platform used by Numou Core. -->
+  <properties>
+    <quarkus.platform.version>4.0.2</quarkus.platform.version>
+    <maven.compiler.release>21</maven.compiler.release>
+  </properties>
+
   <modules>
     <module>social-graph-domain</module>
     <module>social-graph-spi</module>
