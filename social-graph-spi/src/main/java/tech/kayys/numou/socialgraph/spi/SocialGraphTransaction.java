@@ -22,6 +22,12 @@ public interface SocialGraphTransaction {
     Optional<SocialConnection> findOpenConnection(TenantId tenantId, PartyId first, PartyId second);
     void insertConnection(SocialConnection connection);
     void updateConnection(SocialConnection connection, int expectedVersion);
+    /**
+     * Serialize commands sharing a tenant-scoped idempotency key until this
+     * transaction commits. Implementations without concurrent persistence may
+     * retain the default no-op.
+     */
+    default void lockRelationshipIdempotency(TenantId tenantId, String key) { }
     Optional<SocialRelationshipIdempotencyRecord> findRelationshipIdempotency(TenantId tenantId, String key);
     void saveRelationshipIdempotency(SocialRelationshipIdempotencyRecord record);
     void appendRelationshipAudit(SocialRelationshipAuditRecord record);

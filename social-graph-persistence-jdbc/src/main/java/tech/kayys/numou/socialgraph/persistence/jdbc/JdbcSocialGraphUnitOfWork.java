@@ -308,6 +308,20 @@ public class JdbcSocialGraphUnitOfWork implements SocialGraphUnitOfWork {
         }
 
         @Override
+        public void lockRelationshipIdempotency(TenantId tenantId, String key) {
+            // Transaction-scoped advisory lock closes the absent-row race that
+            // SELECT FOR UPDATE cannot protect for a not-yet-created idempotency row.
+            String lockKey = tenantId.value() + ":" + key;
+            try (PreparedStatement ps = connection.prepareStatement(
+                    "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))")) {
+                ps.setString(1, lockKey);
+                ps.execute();
+            } catch (SQLException e) {
+                throw persistenceFailure("lock relationship idempotency key", e);
+            }
+        }
+
+        @Override
         public Optional<SocialRelationshipIdempotencyRecord> findRelationshipIdempotency(TenantId tenantId, String key) {
             String sql = "SELECT command_fingerprint, relationship_id, created_at "
                     + "FROM sg_relationship_command_idempotency WHERE tenant_id = ? AND idempotency_key = ?";
