@@ -8,6 +8,7 @@ import tech.kayys.numou.foundation.domain.tenant.TenantId;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -36,8 +37,8 @@ public interface SocialGraphRelationshipPolicyPort {
         return Multi.createFrom().iterable(distinct)
                 .onItem().transformToUniAndConcatenate(candidate ->
                         isBlocked(tenantId, viewer, candidate, at)
-                                .map(blocked -> blocked ? candidate : null))
+                                .map(blocked -> blocked ? Optional.of(candidate) : Optional.<PartyId>empty()))
                 .collect().asList()
-                .map(results -> results.stream().filter(Objects::nonNull).collect(Collectors.toUnmodifiableSet()));
+                .map(results -> results.stream().flatMap(Optional::stream).collect(Collectors.toUnmodifiableSet()));
     }
 }
