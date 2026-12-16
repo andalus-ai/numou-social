@@ -1,6 +1,5 @@
 package tech.kayys.numou.socialgraph.application;
 
-import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.Uni;
 import tech.kayys.numou.ecosystem.domain.party.PartyId;
 import tech.kayys.numou.foundation.domain.tenant.TenantId;
@@ -10,15 +9,17 @@ import tech.kayys.numou.socialgraph.spi.SocialGraphRelationshipVisibilityPort;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
+import java.util.Set;
 
 /**
  * Privacy-aware FOLLOW list reader.
  *
- * <p>The host supplies authoritative profile visibility and consent policy.
- * The service additionally removes pairs blocked in either direction. It
- * deliberately returns only Party references, never profile/contact fields.</p>
+ * <p>Visibility and block policy are evaluated in bounded page-level batches.
+ * The host supplies authoritative profile visibility and consent policy. BLOCK
+ * is enforced symmetrically. Only Party references are returned, never profile
+ * or contact fields.</p>
  */
 public final class SocialGraphRelationshipReadService {
     private static final int MAX_PAGE_SIZE = 100;
@@ -63,15 +64,14 @@ public final class SocialGraphRelationshipReadService {
         Instant now = clock.instant();
         return visibility.canViewProfile(tenantId, viewer, relationshipOwner)
                 .flatMap(ownerVisible -> {
-                    if (!ownerVisible) {
-                        // Fail closed without disclosing whether the profile or list exists.
-                        return Uni.createFrom().item(new SocialGraphRelationshipReadPage(java.util.List.of(), null));
+                    if (!Boolean.TRUE.equals(ownerVisible)) {
+                        return Uni.createFrom().item(new SocialGraphRelationshipReadPage(List.of(), null));
                     }
                     return policies.isBlocked(tenantId, viewer, relationshipOwner)
                             .flatMap(blocked -> {
-                                if (blocked) {
+                                if (Boolean.TRUE.equals(blocked)) {
                                     return Uni.createFrom().item(
-                                            new SocialGraphRelationshipReadPage(java.util.List.of(), null));
+                                            new SocialGraphRelationshipReadPage(List.of(), null));
                                 }
                                 Uni<SocialGraphRelationshipQueryPage> raw = outgoing
                                         ? queries.findFollowing(tenantId, relationshipOwner, now, cursor, limit)
@@ -82,20 +82,24 @@ public final class SocialGraphRelationshipReadService {
                 });
     }
 
-    private Uni<java.util.List<SocialGraphRelationshipReadEntry>> filterVisible(
+    private Uni<List<SocialGraphRelationshipReadEntry>> filterVisible(
             TenantId tenantId, PartyId viewer, SocialGraphRelationshipQueryPage page) {
-        return Multi.createFrom().iterable(page.items())
-                .onItem().transformToUniAndConcatenate(item ->
-                        visibility.canViewProfile(tenantId, viewer, item.partyId())
-                                .flatMap(canView -> {
-                                    if (!canView) return Uni.createFrom().item(Optional.<SocialGraphRelationshipReadEntry>empty());
-                                    return policies.isBlocked(tenantId, viewer, item.partyId())
-                                            .map(blocked -> blocked
-                                                    ? Optional.<SocialGraphRelationshipReadEntry>empty()
-                                                    : Optional.of(new SocialGraphRelationshipReadEntry(
-                                                            item.relationshipId(), item.partyId(), item.createdAt())));
-                                }))
-                .collect().asList()
-                .map(results -> results.stream().flatMap(Optional::stream).toList());
+        List<PartyId> candidates = page.items().stream()
+                .map(item -> item.partyId())
+                .filter(partyId -> !viewer.equals(partyId))
+                .distinct()
+                .toList();
+        if (candidates.isEmpty()) {
+            return Uni.createFrom().item(List.of());
+        }
+        // Two page-level policy calls replace up to 2N sequential checks.
+        return visibility.canViewProfiles(tenantId, viewer, candidates)
+                .flatMap(visible -> policies.blockedParties(tenantId, viewer, candidates)
+                        .map(blocked -> page.items().stream()
+                                .filter(item -> Boolean.TRUE.equals(visible.get(item.partyId())))
+                                .filter(item -> !blocked.contains(item.partyId()))
+                                .map(item -> new SocialGraphRelationshipReadEntry(
+                                        item.relationshipId(), item.partyId(), item.createdAt()))
+                                .toList()));
     }
 }
