@@ -28,7 +28,7 @@ class JdbcSocialGraphRelationshipQueryAdapterPostgresTest {
     void followingUsesStableKeysetPaginationAndNeverCrossesTenant() throws Exception {
         DataSource ds = dataSource();
         migrate(ds);
-        var adapter = new JdbcSocialGraphRelationshipQueryAdapter(ds);
+        var adapter = adapter(ds);
         TenantId tenant = TenantId.generate();
         TenantId otherTenant = TenantId.generate();
         PartyId owner = PartyId.generate();
@@ -52,10 +52,31 @@ class JdbcSocialGraphRelationshipQueryAdapterPostgresTest {
     }
 
     @Test
+    void alteredCursorIsRejectedBeforeDatabaseQuery() throws Exception {
+        DataSource ds = dataSource();
+        migrate(ds);
+        var adapter = adapter(ds);
+        TenantId tenant = TenantId.generate();
+        PartyId owner = PartyId.generate();
+        Instant base = Instant.parse("2026-11-10T10:00:00Z");
+        insert(ds, tenant, owner, PartyId.generate(), base.plusSeconds(3));
+        insert(ds, tenant, owner, PartyId.generate(), base.plusSeconds(2));
+        insert(ds, tenant, owner, PartyId.generate(), base.plusSeconds(1));
+        var page = adapter.findFollowing(tenant, owner, base.plusSeconds(10), null, 2).await().indefinitely();
+        String tampered = page.nextCursor().substring(0, page.nextCursor().length() - 1)
+                + (page.nextCursor().endsWith("A") ? "B" : "A");
+
+        assertThatThrownBy(() -> adapter.findFollowing(
+                tenant, owner, base.plusSeconds(10), tampered, 2))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Invalid relationship cursor");
+    }
+
+    @Test
     void cursorCannotBeReusedForAnotherOwnerOrDirection() throws Exception {
         DataSource ds = dataSource();
         migrate(ds);
-        var adapter = new JdbcSocialGraphRelationshipQueryAdapter(ds);
+        var adapter = adapter(ds);
         TenantId tenant = TenantId.generate();
         PartyId owner = PartyId.generate();
         Instant base = Instant.parse("2026-11-10T10:00:00Z");
@@ -73,6 +94,12 @@ class JdbcSocialGraphRelationshipQueryAdapterPostgresTest {
         assertThatThrownBy(() -> adapter.findFollowers(
                 tenant, owner, base.plusSeconds(10), page.nextCursor(), 2))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private static JdbcSocialGraphRelationshipQueryAdapter adapter(DataSource ds) {
+        return new JdbcSocialGraphRelationshipQueryAdapter(ds,
+                new HmacSocialGraphRelationshipCursorCodec(
+                        "test-only-social-graph-cursor-secret-32-bytes".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
     }
 
     private static void insert(DataSource ds, TenantId tenant, PartyId source, PartyId target, Instant created)
