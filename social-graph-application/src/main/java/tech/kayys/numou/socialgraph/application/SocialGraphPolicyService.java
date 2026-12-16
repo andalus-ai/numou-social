@@ -6,7 +6,9 @@ import tech.kayys.numou.foundation.domain.tenant.TenantId;
 import tech.kayys.numou.socialgraph.spi.SocialGraphRelationshipPolicyPort;
 
 import java.time.Clock;
+import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Shared policy evaluator for Social Graph consumers.
@@ -29,6 +31,14 @@ public final class SocialGraphPolicyService {
     public Uni<Boolean> isBlocked(TenantId tenantId, PartyId first, PartyId second) {
         requireScope(tenantId, first, second);
         return policies.isBlocked(tenantId, first, second, clock.instant());
+    }
+
+    /** Returns all candidates blocked with viewer in either direction. */
+    public Uni<Set<PartyId>> blockedParties(TenantId tenantId, PartyId viewer, List<PartyId> candidates) {
+        Objects.requireNonNull(tenantId, "tenantId cannot be null");
+        Objects.requireNonNull(viewer, "viewer cannot be null");
+        Objects.requireNonNull(candidates, "candidates cannot be null");
+        return policies.blockedParties(tenantId, viewer, candidates, clock.instant());
     }
 
     /** Interaction is permitted by the Social Graph block policy only; other authorization still applies. */
