@@ -24,6 +24,11 @@ import java.sql.Statement;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -74,6 +79,157 @@ class JdbcSocialGraphUnitOfWorkPostgresTest {
         assertThat(uow.execute(tx -> tx.findActiveRelationship(
                 tenant, SocialRelationshipType.FOLLOW, source, target)).await().indefinitely())
                 .isEmpty();
+    }
+
+    @Test
+    void concurrentCommandsWithSameTenantKeyCommitOneRelationshipAndOneSetOfSideEffects() throws Exception {
+        DataSource dataSource = dataSource();
+        migrate(dataSource);
+        JdbcSocialGraphUnitOfWork uow = new JdbcSocialGraphUnitOfWork(dataSource);
+        TenantId tenant = TenantId.generate();
+        PartyId actor = PartyId.generate();
+        PartyId target = PartyId.generate();
+        String key = "concurrent-follow-key";
+        String fingerprint = "FOLLOW:" + actor + ":" + target;
+        Instant now = Instant.parse("2026-12-01T00:00:00Z");
+        CountDownLatch firstHasLock = new CountDownLatch(1);
+        CountDownLatch releaseFirst = new CountDownLatch(1);
+        CountDownLatch secondIsStarting = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+
+        try {
+            Future<Boolean> first = executor.submit(() -> uow.execute(tx -> {
+                tx.lockRelationshipIdempotency(tenant, key);
+                firstHasLock.countDown();
+                await(releaseFirst);
+                if (tx.findRelationshipIdempotency(tenant, key).isPresent()) {
+                    return false;
+                }
+                SocialRelationship relationship = SocialRelationship.create(
+                        SocialRelationshipId.generate(), tenant, SocialRelationshipType.FOLLOW,
+                        actor, target, now, now, null, "manual", java.util.Map.of());
+                tx.insertRelationship(relationship);
+                tx.saveRelationshipIdempotency(new SocialRelationshipIdempotencyRecord(
+                        tenant, key, fingerprint, relationship.id(), now));
+                tx.appendRelationshipAudit(new SocialRelationshipAuditRecord(
+                        UUID.randomUUID(), tenant, relationship.id(), actor, "FOLLOW", key, now));
+                tx.appendOutbox(new SocialGraphOutboxEvent(UUID.randomUUID(), tenant, actor,
+                        "RELATIONSHIP", relationship.id().value(), relationship.version(),
+                        "social-graph.relationship.follow.v1", 1, now,
+                        "{\"relationshipId\":\"" + relationship.id() + "\"}"));
+                return true;
+            }).await().indefinitely());
+
+            assertThat(firstHasLock.await(5, TimeUnit.SECONDS)).isTrue();
+            Future<Boolean> second = executor.submit(() -> {
+                secondIsStarting.countDown();
+                return uow.execute(tx -> {
+                    tx.lockRelationshipIdempotency(tenant, key);
+                    return tx.findRelationshipIdempotency(tenant, key)
+                            .map(record -> tx.findRelationship(tenant, record.relationshipId()).isPresent())
+                            .orElse(false);
+                }).await().indefinitely();
+            });
+            assertThat(secondIsStarting.await(5, TimeUnit.SECONDS)).isTrue();
+            // Give the second worker time to reach PostgreSQL and block on the advisory lock.
+            Thread.sleep(150);
+            releaseFirst.countDown();
+
+            assertThat(first.get(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(second.get(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(count(dataSource, "sg_relationship")).isEqualTo(1);
+            assertThat(count(dataSource, "sg_relationship_command_idempotency")).isEqualTo(1);
+            assertThat(count(dataSource, "sg_relationship_audit")).isEqualTo(1);
+            assertThat(count(dataSource, "sg_outbox")).isEqualTo(1);
+        } finally {
+            releaseFirst.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            if (!latch.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out waiting to release the first transaction");
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while waiting for concurrent transaction", interrupted);
+        }
+    }
+
+    @Test
+    void identicalIdempotencyKeysAreIsolatedAcrossTenants() throws Exception {
+        DataSource dataSource = dataSource();
+        migrate(dataSource);
+        JdbcSocialGraphUnitOfWork uow = new JdbcSocialGraphUnitOfWork(dataSource);
+        TenantId tenantA = TenantId.generate();
+        TenantId tenantB = TenantId.generate();
+        String sharedKey = "tenant-isolated-key";
+        CountDownLatch tenantAHoldsLock = new CountDownLatch(1);
+        CountDownLatch releaseTenantA = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<Boolean> first = executor.submit(() -> uow.execute(tx -> {
+                tx.lockRelationshipIdempotency(tenantA, sharedKey);
+                tenantAHoldsLock.countDown();
+                await(releaseTenantA);
+                return true;
+            }).await().indefinitely());
+            assertThat(tenantAHoldsLock.await(5, TimeUnit.SECONDS)).isTrue();
+
+            Future<Boolean> second = executor.submit(() -> uow.execute(tx -> {
+                tx.lockRelationshipIdempotency(tenantB, sharedKey);
+                return true;
+            }).await().indefinitely());
+
+            assertThat(second.get(3, TimeUnit.SECONDS)).isTrue();
+            releaseTenantA.countDown();
+            assertThat(first.get(5, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            releaseTenantA.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void rollbackReleasesRelationshipIdempotencyAdvisoryLock() throws Exception {
+        DataSource dataSource = dataSource();
+        migrate(dataSource);
+        JdbcSocialGraphUnitOfWork uow = new JdbcSocialGraphUnitOfWork(dataSource);
+        TenantId tenant = TenantId.generate();
+        String key = "rollback-releases-lock";
+        CountDownLatch firstHasLock = new CountDownLatch(1);
+        CountDownLatch forceRollback = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<Boolean> first = executor.submit(() -> {
+                try {
+                    uow.execute(tx -> {
+                        tx.lockRelationshipIdempotency(tenant, key);
+                        firstHasLock.countDown();
+                        await(forceRollback);
+                        throw new IllegalStateException("intentional rollback");
+                    }).await().indefinitely();
+                    return false;
+                } catch (RuntimeException expected) {
+                    return true;
+                }
+            });
+            assertThat(firstHasLock.await(5, TimeUnit.SECONDS)).isTrue();
+
+            Future<Boolean> second = executor.submit(() -> uow.execute(tx -> {
+                tx.lockRelationshipIdempotency(tenant, key);
+                return true;
+            }).await().indefinitely());
+
+            forceRollback.countDown();
+            assertThat(first.get(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(second.get(5, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            forceRollback.countDown();
+            executor.shutdownNow();
+        }
     }
 
     @Test
