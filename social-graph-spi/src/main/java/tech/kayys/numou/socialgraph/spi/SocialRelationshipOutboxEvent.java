@@ -1,0 +1,6 @@
+package tech.kayys.numou.socialgraph.spi;
+import tech.kayys.numou.ecosystem.domain.party.PartyId; import tech.kayys.numou.foundation.domain.tenant.TenantId; import tech.kayys.numou.socialgraph.domain.SocialRelationshipId; import java.time.Instant; import java.util.Objects; import java.util.UUID;
+/** Versioned relationship event intent committed with state and audit. */
+public record SocialRelationshipOutboxEvent(UUID eventId,TenantId tenantId,PartyId actorPartyId,SocialRelationshipId aggregateId,int aggregateVersion,String eventType,int schemaVersion,Instant occurredAt,String payloadJson) {
+ public SocialRelationshipOutboxEvent { Objects.requireNonNull(eventId); Objects.requireNonNull(tenantId); Objects.requireNonNull(actorPartyId); Objects.requireNonNull(aggregateId); if(aggregateVersion<0||schemaVersion<1) throw new IllegalArgumentException("Invalid event version"); if(eventType==null||eventType.isBlank()||eventType.length()>160) throw new IllegalArgumentException("eventType is required"); Objects.requireNonNull(occurredAt); Objects.requireNonNull(payloadJson); }
+}
