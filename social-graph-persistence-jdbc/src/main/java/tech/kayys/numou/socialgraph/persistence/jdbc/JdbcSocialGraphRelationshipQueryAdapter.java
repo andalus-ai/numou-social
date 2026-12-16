@@ -6,12 +6,13 @@ import io.smallrye.mutiny.Uni;
 import io.smallrye.mutiny.infrastructure.Infrastructure;
 import tech.kayys.numou.ecosystem.domain.party.PartyId;
 import tech.kayys.numou.foundation.domain.tenant.TenantId;
+import tech.kayys.numou.socialgraph.spi.SocialGraphRelationshipCursorCodec;
+import tech.kayys.numou.socialgraph.spi.SocialGraphRelationshipCursorPosition;
 import tech.kayys.numou.socialgraph.spi.SocialGraphRelationshipListEntry;
 import tech.kayys.numou.socialgraph.spi.SocialGraphRelationshipQueryPage;
 import tech.kayys.numou.socialgraph.spi.SocialGraphRelationshipQueryPort;
 
 import javax.sql.DataSource;
-import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -19,7 +20,6 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -29,10 +29,13 @@ import java.util.UUID;
 public class JdbcSocialGraphRelationshipQueryAdapter implements SocialGraphRelationshipQueryPort {
     private static final int MAX_PAGE_SIZE = 100;
     private final DataSource dataSource;
+    private final SocialGraphRelationshipCursorCodec cursors;
 
     @Inject
-    public JdbcSocialGraphRelationshipQueryAdapter(DataSource dataSource) {
+    public JdbcSocialGraphRelationshipQueryAdapter(
+            DataSource dataSource, SocialGraphRelationshipCursorCodec cursors) {
         this.dataSource = Objects.requireNonNull(dataSource, "dataSource cannot be null");
+        this.cursors = Objects.requireNonNull(cursors, "cursors cannot be null");
     }
 
     @Override
@@ -52,14 +55,18 @@ public class JdbcSocialGraphRelationshipQueryAdapter implements SocialGraphRelat
         Objects.requireNonNull(tenantId, "tenantId cannot be null");
         Objects.requireNonNull(party, "party cannot be null");
         Objects.requireNonNull(at, "at cannot be null");
-        if (limit < 1 || limit > MAX_PAGE_SIZE) throw new IllegalArgumentException("limit must be between 1 and 100");
-        Cursor decoded = cursor == null || cursor.isBlank() ? null : Cursor.decode(cursor, tenantId.value(), party.value(), outgoing);
+        if (limit < 1 || limit > MAX_PAGE_SIZE) {
+            throw new IllegalArgumentException("limit must be between 1 and 100");
+        }
+        SocialGraphRelationshipCursorPosition decoded = cursor == null || cursor.isBlank()
+                ? null : cursors.decode(cursor, tenantId, party, outgoing);
         return Uni.createFrom().item(() -> queryBlocking(tenantId, party, at, decoded, limit, outgoing))
                 .runSubscriptionOn(Infrastructure.getDefaultWorkerPool());
     }
 
     private SocialGraphRelationshipQueryPage queryBlocking(
-            TenantId tenantId, PartyId party, Instant at, Cursor cursor, int limit, boolean outgoing) {
+            TenantId tenantId, PartyId party, Instant at,
+            SocialGraphRelationshipCursorPosition cursor, int limit, boolean outgoing) {
         String endpoint = outgoing ? "source_party_id" : "target_party_id";
         String counterpart = outgoing ? "target_party_id" : "source_party_id";
         String sql = """
@@ -95,33 +102,13 @@ public class JdbcSocialGraphRelationshipQueryAdapter implements SocialGraphRelat
             boolean hasMore = rows.size() > limit;
             List<SocialGraphRelationshipListEntry> page = hasMore
                     ? List.copyOf(rows.subList(0, limit)) : List.copyOf(rows);
-            String next = hasMore ? Cursor.encode(page.get(page.size() - 1), tenantId.value(), party.value(), outgoing) : null;
+            String next = hasMore ? cursors.encode(tenantId, party, outgoing,
+                    new SocialGraphRelationshipCursorPosition(
+                            page.get(page.size() - 1).createdAt(),
+                            page.get(page.size() - 1).relationshipId())) : null;
             return new SocialGraphRelationshipQueryPage(page, next);
         } catch (SQLException failure) {
             throw new IllegalStateException("Unable to query Social Graph relationships", failure);
-        }
-    }
-
-    private record Cursor(Instant createdAt, UUID relationshipId) {
-        private static String encode(SocialGraphRelationshipListEntry entry, UUID tenant, UUID owner, boolean outgoing) {
-            String raw = tenant + "|" + owner + "|" + (outgoing ? "OUT" : "IN") + "|" + entry.createdAt() + "|" + entry.relationshipId();
-            return Base64.getUrlEncoder().withoutPadding().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
-        }
-
-        private static Cursor decode(String encoded, UUID expectedTenant, UUID expectedOwner, boolean expectedOutgoing) {
-            try {
-                String raw = new String(Base64.getUrlDecoder().decode(encoded), StandardCharsets.UTF_8);
-                String[] parts = raw.split("\\|", -1);
-                if (parts.length != 5
-                        || !UUID.fromString(parts[0]).equals(expectedTenant)
-                        || !UUID.fromString(parts[1]).equals(expectedOwner)
-                        || !parts[2].equals(expectedOutgoing ? "OUT" : "IN")) {
-                    throw new IllegalArgumentException("Cursor does not belong to this relationship list");
-                }
-                return new Cursor(Instant.parse(parts[3]), UUID.fromString(parts[4]));
-            } catch (RuntimeException invalid) {
-                throw new IllegalArgumentException("Invalid relationship cursor", invalid);
-            }
         }
     }
 }
