@@ -6,6 +6,11 @@ import tech.kayys.numou.foundation.domain.tenant.TenantId;
 import tech.kayys.numou.socialgraph.domain.SocialConnection;
 import tech.kayys.numou.socialgraph.domain.SocialConnectionId;
 import tech.kayys.numou.socialgraph.domain.SocialConnectionStatus;
+import tech.kayys.numou.socialgraph.domain.SocialRelationship;
+import tech.kayys.numou.socialgraph.domain.SocialRelationshipId;
+import tech.kayys.numou.socialgraph.domain.SocialRelationshipType;
+import tech.kayys.numou.socialgraph.spi.SocialRelationshipIdempotencyRecord;
+import tech.kayys.numou.socialgraph.spi.SocialRelationshipAuditRecord;
 import tech.kayys.numou.socialgraph.spi.SocialGraphAuditRecord;
 import tech.kayys.numou.socialgraph.spi.SocialGraphIdempotencyRecord;
 import tech.kayys.numou.socialgraph.spi.SocialGraphOutboxEvent;
@@ -84,6 +89,119 @@ final class SocialGraphService {
         return transition(actor, id, key, "remove",
                 (connection, now) -> connection.remove(actor.partyId(), now),
                 "social-graph.connection.removed.v1");
+    }
+
+    Uni<SocialRelationship> follow(SocialGraphActor actor, PartyId target, String key) {
+        return relationshipCommand(actor, target, SocialRelationshipType.FOLLOW, "FOLLOW", key, true);
+    }
+
+    Uni<SocialRelationship> unfollow(SocialGraphActor actor, PartyId target, String key) {
+        return relationshipCommand(actor, target, SocialRelationshipType.FOLLOW, "UNFOLLOW", key, false);
+    }
+
+    Uni<SocialRelationship> block(SocialGraphActor actor, PartyId target, String key) {
+        return relationshipCommand(actor, target, SocialRelationshipType.BLOCK, "BLOCK", key, true);
+    }
+
+    Uni<SocialRelationship> unblock(SocialGraphActor actor, PartyId target, String key) {
+        return relationshipCommand(actor, target, SocialRelationshipType.BLOCK, "UNBLOCK", key, false);
+    }
+
+    Uni<SocialRelationship> mute(SocialGraphActor actor, PartyId target, String key) {
+        return relationshipCommand(actor, target, SocialRelationshipType.MUTE, "MUTE", key, true);
+    }
+
+    Uni<SocialRelationship> unmute(SocialGraphActor actor, PartyId target, String key) {
+        return relationshipCommand(actor, target, SocialRelationshipType.MUTE, "UNMUTE", key, false);
+    }
+
+    private Uni<SocialRelationship> relationshipCommand(SocialGraphActor actor, PartyId target,
+            SocialRelationshipType type, String action, String key, boolean create) {
+        Objects.requireNonNull(actor, "actor cannot be null");
+        Objects.requireNonNull(target, "target cannot be null");
+        validateKey(key);
+        String fingerprint = action + ":" + actor.partyId() + ":" + target;
+        return authorize(actor, SocialGraphAuthorizationAction.MANAGE_RELATIONSHIP)
+                .flatMap(ignored -> requireActive(actor.partyId())).flatMap(actorActive -> {
+            if (!actorActive) return failure("Authenticated Party does not exist or is not active");
+
+            // Authenticate/authorize first, then replay before consulting mutable target state.
+            return unitOfWork.execute(tx -> {
+                tx.lockRelationshipIdempotency(actor.tenantId(), key);
+                return tx.findRelationshipIdempotency(actor.tenantId(), key)
+                        .map(record -> replayRelationship(tx, actor.tenantId(), fingerprint, record));
+            }).flatMap(prior -> {
+                if (prior.isPresent()) return Uni.createFrom().item(prior.get());
+
+                return requireActive(target).flatMap(targetActive -> {
+                    if (!targetActive) return failure("Target Party does not exist or is not active");
+                    return unitOfWork.execute(tx -> {
+                        // Serialize same-key commands inside the write transaction. A concurrent
+                        // request that passed the preflight lookup will observe the committed result here.
+                        tx.lockRelationshipIdempotency(actor.tenantId(), key);
+                        var existingRecord = tx.findRelationshipIdempotency(actor.tenantId(), key);
+                        if (existingRecord.isPresent()) {
+                            return replayRelationship(tx, actor.tenantId(), fingerprint, existingRecord.get());
+                        }
+
+                        Instant now = clock.instant();
+                        SocialRelationship result;
+                        if (create) {
+                            var existing = tx.findActiveRelationship(actor.tenantId(), type, actor.partyId(), target);
+                            if (existing.isPresent()) {
+                                // A state-setting no-op is idempotently recorded, but is not a new
+                                // domain transition and must not emit another audit/outbox event.
+                                result = existing.get();
+                            } else {
+                                result = SocialRelationship.create(SocialRelationshipId.generate(), actor.tenantId(),
+                                        type, actor.partyId(), target, now, now, null, "manual", java.util.Map.of());
+                                tx.insertRelationship(result);
+                                appendRelationshipEvent(tx, result, actor.partyId(), action, now);
+                                tx.appendRelationshipAudit(new SocialRelationshipAuditRecord(
+                                        UUID.randomUUID(), actor.tenantId(), result.id(), actor.partyId(),
+                                        action, key, now));
+                            }
+                        } else {
+                            SocialRelationship current = tx.findActiveRelationship(
+                                    actor.tenantId(), type, actor.partyId(), target)
+                                    .orElseThrow(() -> new IllegalStateException("Active directed relationship was not found"));
+                            result = current.remove(actor.partyId(), now);
+                            tx.updateRelationship(result, current.version());
+                            appendRelationshipEvent(tx, result, actor.partyId(), action, now);
+                            tx.appendRelationshipAudit(new SocialRelationshipAuditRecord(
+                                    UUID.randomUUID(), actor.tenantId(), result.id(), actor.partyId(),
+                                    action, key, now));
+                        }
+                        tx.saveRelationshipIdempotency(new SocialRelationshipIdempotencyRecord(
+                                actor.tenantId(), key, fingerprint, result.id(), now));
+                        return result;
+                    });
+                });
+            });
+        });
+    }
+
+    private static SocialRelationship replayRelationship(SocialGraphTransaction tx, TenantId tenantId,
+            String fingerprint, SocialRelationshipIdempotencyRecord record) {
+        if (!record.fingerprint().equals(fingerprint)) {
+            throw new IllegalStateException("Idempotency key was already used for a different command");
+        }
+        return tx.findRelationship(tenantId, record.relationshipId())
+                .orElseThrow(() -> new IllegalStateException("Idempotent relationship result no longer exists"));
+    }
+
+    private static void appendRelationshipEvent(SocialGraphTransaction tx, SocialRelationship relationship,
+            PartyId actorPartyId, String action, Instant occurredAt) {
+        String eventName = action.toLowerCase(java.util.Locale.ROOT);
+        String payload = "{\"relationshipId\":\"" + relationship.id()
+                + "\",\"relationshipType\":\"" + relationship.type().name()
+                + "\",\"sourcePartyId\":\"" + relationship.sourcePartyId()
+                + "\",\"targetPartyId\":\"" + relationship.targetPartyId()
+                + "\",\"status\":\"" + relationship.status().name()
+                + "\",\"aggregateVersion\":" + relationship.version() + "}";
+        tx.appendOutbox(new SocialGraphOutboxEvent(UUID.randomUUID(), relationship.tenantId(),
+                actorPartyId, "RELATIONSHIP", relationship.id().value(), relationship.version(),
+                "social-graph.relationship." + eventName + ".v1", 1, occurredAt, payload));
     }
 
     private Uni<SocialConnection> transition(SocialGraphActor actor, SocialConnectionId id, String key,

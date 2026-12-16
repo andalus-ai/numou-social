@@ -6,12 +6,13 @@ import tech.kayys.numou.ecosystem.domain.party.PartyId;
 import tech.kayys.numou.foundation.domain.tenant.TenantId;
 import tech.kayys.numou.socialgraph.domain.SocialConnection;
 import tech.kayys.numou.socialgraph.domain.SocialConnectionId;
+import tech.kayys.numou.socialgraph.domain.SocialRelationship;
+import tech.kayys.numou.socialgraph.spi.SocialGraphUnitOfWork;
 
 import java.time.Clock;
+
 import java.util.Objects;
-import java.util.Optional;
 import java.util.function.Function;
-import tech.kayys.numou.socialgraph.spi.SocialGraphUnitOfWork;
 
 /**
  * Trusted application entry point for Social Graph commands.
@@ -34,19 +35,10 @@ public final class SocialGraphCommandFacade {
     private final SocialGraphActorResolver actorResolver;
     private final SocialGraphService service;
 
-    public SocialGraphCommandFacade(SocialGraphActorResolver actorResolver, SocialGraphService service) {
-        this.actorResolver = Objects.requireNonNull(actorResolver, "actorResolver cannot be null");
-        this.service = Objects.requireNonNull(service, "service cannot be null");
-    }
-
     /**
-     * Public host-composition factory. Keeps the command service implementation
-     * package-private while allowing Security/Quarkus adapters to compose the
-     * capability without duplicating its application wiring.
-     *
-     * <p>All supplied ports must be trusted host adapters. In particular,
-     * {@code actorResolver} must resolve issuer/subject to a canonical Party
-     * within the requested tenant, and {@code authorization} must fail closed.</p>
+     * Creates the application facade while keeping the command service package-private.
+     * Infrastructure hosts compose through this factory rather than depending on
+     * the service implementation or weakening its visibility.
      */
     public static SocialGraphCommandFacade compose(
             SocialGraphUnitOfWork unitOfWork,
@@ -54,13 +46,13 @@ public final class SocialGraphCommandFacade {
             SocialGraphAuthorizationPort authorization,
             SocialGraphActorResolver actorResolver,
             Clock clock) {
-        Objects.requireNonNull(unitOfWork, "unitOfWork cannot be null");
-        Objects.requireNonNull(parties, "parties cannot be null");
-        Objects.requireNonNull(authorization, "authorization cannot be null");
-        Objects.requireNonNull(actorResolver, "actorResolver cannot be null");
-        Objects.requireNonNull(clock, "clock cannot be null");
-        return new SocialGraphCommandFacade(actorResolver,
-                new SocialGraphService(unitOfWork, parties, authorization, clock));
+        SocialGraphService service = new SocialGraphService(unitOfWork, parties, authorization, clock);
+        return new SocialGraphCommandFacade(actorResolver, service);
+    }
+
+    public SocialGraphCommandFacade(SocialGraphActorResolver actorResolver, SocialGraphService service) {
+        this.actorResolver = Objects.requireNonNull(actorResolver, "actorResolver cannot be null");
+        this.service = Objects.requireNonNull(service, "service cannot be null");
     }
 
     public Uni<SocialConnection> requestConnection(
@@ -96,6 +88,30 @@ public final class SocialGraphCommandFacade {
             SocialConnectionId connectionId, String idempotencyKey) {
         return withActor(trustedTenant, authenticatedSubject,
                 actor -> service.removeConnection(actor, connectionId, idempotencyKey));
+    }
+
+    public Uni<SocialRelationship> follow(TenantId tenant, IdentitySubjectRef subject, PartyId target, String key) {
+        return withActor(tenant, subject, actor -> service.follow(actor, target, key));
+    }
+
+    public Uni<SocialRelationship> unfollow(TenantId tenant, IdentitySubjectRef subject, PartyId target, String key) {
+        return withActor(tenant, subject, actor -> service.unfollow(actor, target, key));
+    }
+
+    public Uni<SocialRelationship> block(TenantId tenant, IdentitySubjectRef subject, PartyId target, String key) {
+        return withActor(tenant, subject, actor -> service.block(actor, target, key));
+    }
+
+    public Uni<SocialRelationship> unblock(TenantId tenant, IdentitySubjectRef subject, PartyId target, String key) {
+        return withActor(tenant, subject, actor -> service.unblock(actor, target, key));
+    }
+
+    public Uni<SocialRelationship> mute(TenantId tenant, IdentitySubjectRef subject, PartyId target, String key) {
+        return withActor(tenant, subject, actor -> service.mute(actor, target, key));
+    }
+
+    public Uni<SocialRelationship> unmute(TenantId tenant, IdentitySubjectRef subject, PartyId target, String key) {
+        return withActor(tenant, subject, actor -> service.unmute(actor, target, key));
     }
 
     private <T> Uni<T> withActor(

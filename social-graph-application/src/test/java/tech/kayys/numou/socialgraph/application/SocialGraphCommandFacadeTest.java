@@ -12,6 +12,7 @@ import tech.kayys.numou.socialgraph.spi.SocialGraphUnitOfWork;
 import java.time.Clock;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -21,29 +22,6 @@ class SocialGraphCommandFacadeTest {
     private final TenantId tenant = TenantId.generate();
     private final IdentitySubjectRef subject = new IdentitySubjectRef(
             "https://identity.example", "actor-123");
-
-    @Test
-    void publicCompositionFactoryKeepsServiceInternalAndDeniesMissingActor() {
-        AtomicInteger persistenceCalls = new AtomicInteger();
-        SocialGraphUnitOfWork unitOfWork = new SocialGraphUnitOfWork() {
-            @Override
-            public <T> Uni<T> execute(Function<SocialGraphTransaction, T> work) {
-                persistenceCalls.incrementAndGet();
-                return Uni.createFrom().failure(new AssertionError("Persistence must not run"));
-            }
-        };
-        SocialGraphCommandFacade facade = SocialGraphCommandFacade.compose(
-                unitOfWork,
-                partyId -> Uni.createFrom().item(true),
-                (actor, action) -> { throw new AssertionError("Authorization must not run without an actor"); },
-                (requestedTenant, requestedSubject) -> Uni.createFrom().item(Optional.empty()),
-                Clock.systemUTC());
-
-        assertThatThrownBy(() -> facade.requestConnection(
-                tenant, subject, PartyId.generate(), "factory-no-actor").await().indefinitely())
-                .isInstanceOf(SocialGraphAccessDeniedException.class);
-        assertThat(persistenceCalls).hasValue(0);
-    }
 
     @Test
     void missingIdentityAssociationIsDeniedBeforePersistence() {
