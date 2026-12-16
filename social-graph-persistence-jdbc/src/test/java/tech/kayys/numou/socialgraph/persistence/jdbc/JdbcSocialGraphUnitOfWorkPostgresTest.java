@@ -159,6 +159,80 @@ class JdbcSocialGraphUnitOfWorkPostgresTest {
     }
 
     @Test
+    void identicalIdempotencyKeysAreIsolatedAcrossTenants() throws Exception {
+        DataSource dataSource = dataSource();
+        migrate(dataSource);
+        JdbcSocialGraphUnitOfWork uow = new JdbcSocialGraphUnitOfWork(dataSource);
+        TenantId tenantA = TenantId.generate();
+        TenantId tenantB = TenantId.generate();
+        String sharedKey = "tenant-isolated-key";
+        CountDownLatch tenantAHoldsLock = new CountDownLatch(1);
+        CountDownLatch releaseTenantA = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<Boolean> first = executor.submit(() -> uow.execute(tx -> {
+                tx.lockRelationshipIdempotency(tenantA, sharedKey);
+                tenantAHoldsLock.countDown();
+                await(releaseTenantA);
+                return true;
+            }).await().indefinitely());
+            assertThat(tenantAHoldsLock.await(5, TimeUnit.SECONDS)).isTrue();
+
+            Future<Boolean> second = executor.submit(() -> uow.execute(tx -> {
+                tx.lockRelationshipIdempotency(tenantB, sharedKey);
+                return true;
+            }).await().indefinitely());
+
+            assertThat(second.get(3, TimeUnit.SECONDS)).isTrue();
+            releaseTenantA.countDown();
+            assertThat(first.get(5, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            releaseTenantA.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void rollbackReleasesRelationshipIdempotencyAdvisoryLock() throws Exception {
+        DataSource dataSource = dataSource();
+        migrate(dataSource);
+        JdbcSocialGraphUnitOfWork uow = new JdbcSocialGraphUnitOfWork(dataSource);
+        TenantId tenant = TenantId.generate();
+        String key = "rollback-releases-lock";
+        CountDownLatch firstHasLock = new CountDownLatch(1);
+        CountDownLatch forceRollback = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<Boolean> first = executor.submit(() -> {
+                try {
+                    uow.execute(tx -> {
+                        tx.lockRelationshipIdempotency(tenant, key);
+                        firstHasLock.countDown();
+                        await(forceRollback);
+                        throw new IllegalStateException("intentional rollback");
+                    }).await().indefinitely();
+                    return false;
+                } catch (RuntimeException expected) {
+                    return true;
+                }
+            });
+            assertThat(firstHasLock.await(5, TimeUnit.SECONDS)).isTrue();
+
+            Future<Boolean> second = executor.submit(() -> uow.execute(tx -> {
+                tx.lockRelationshipIdempotency(tenant, key);
+                return true;
+            }).await().indefinitely());
+
+            forceRollback.countDown();
+            assertThat(first.get(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(second.get(5, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            forceRollback.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
     void commitsRelationshipIdempotencyAuditAndTypedOutboxAtomically() throws Exception {
         DataSource dataSource = dataSource();
         migrate(dataSource);
