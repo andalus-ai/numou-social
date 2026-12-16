@@ -17,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.time.Instant;
+import java.time.DateTimeException;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
@@ -145,7 +146,7 @@ public final class HmacSocialGraphRelationshipCursorCodec implements SocialGraph
             }
             return new SocialGraphRelationshipCursorPosition(
                     Instant.parse(fields[tenantIndex + 3]), UUID.fromString(fields[tenantIndex + 4]));
-        } catch (IllegalArgumentException | CharacterCodingException failure) {
+        } catch (IllegalArgumentException | DateTimeException | CharacterCodingException failure) {
             throw invalidCursor();
         }
     }
