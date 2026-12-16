@@ -9,13 +9,18 @@ import tech.kayys.numou.foundation.domain.tenant.TenantId;
 import tech.kayys.numou.socialgraph.spi.SocialGraphRelationshipPolicyPort;
 
 import javax.sql.DataSource;
+import java.sql.Array;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
 
 /** PostgreSQL-authoritative policy adapter; never reads a potentially stale graph projection. */
 @ApplicationScoped
@@ -31,6 +36,20 @@ public class JdbcSocialGraphRelationshipPolicyAdapter implements SocialGraphRela
                    AND ((source_party_id = ? AND target_party_id = ?)
                      OR (source_party_id = ? AND target_party_id = ?))
             )
+            """;
+    private static final String BLOCKED_PARTIES_SQL = """
+            SELECT DISTINCT CASE
+                       WHEN source_party_id = ? THEN target_party_id
+                       ELSE source_party_id
+                   END AS blocked_party_id
+              FROM sg_relationship
+             WHERE tenant_id = ?
+               AND relationship_type = 'BLOCK'
+               AND status = 'ACTIVE'
+               AND valid_from <= ?
+               AND (valid_until IS NULL OR valid_until > ?)
+               AND ((source_party_id = ? AND target_party_id = ANY (?))
+                 OR (target_party_id = ? AND source_party_id = ANY (?)))
             """;
     private static final String MUTE_SQL = """
             SELECT EXISTS (
@@ -71,6 +90,21 @@ public class JdbcSocialGraphRelationshipPolicyAdapter implements SocialGraphRela
     }
 
     @Override
+    public Uni<Set<PartyId>> blockedParties(
+            TenantId tenantId, PartyId viewer, List<PartyId> candidates, Instant at) {
+        Objects.requireNonNull(tenantId, "tenantId cannot be null");
+        Objects.requireNonNull(viewer, "viewer cannot be null");
+        Objects.requireNonNull(candidates, "candidates cannot be null");
+        Objects.requireNonNull(at, "at cannot be null");
+        UUID[] ids = candidates.stream().filter(Objects::nonNull).distinct()
+                .filter(candidate -> !viewer.equals(candidate))
+                .map(PartyId::value).toArray(UUID[]::new);
+        if (ids.length == 0) return Uni.createFrom().item(Set.of());
+        return Uni.createFrom().item(() -> findBlockedParties(tenantId, viewer, ids, at))
+                .runSubscriptionOn(Infrastructure.getDefaultWorkerPool());
+    }
+
+    @Override
     public Uni<Boolean> isMuted(TenantId tenantId, PartyId viewer, PartyId author, Instant at) {
         Objects.requireNonNull(tenantId, "tenantId cannot be null");
         Objects.requireNonNull(viewer, "viewer cannot be null");
@@ -84,6 +118,32 @@ public class JdbcSocialGraphRelationshipPolicyAdapter implements SocialGraphRela
             ps.setTimestamp(4, Timestamp.from(at));
             ps.setTimestamp(5, Timestamp.from(at));
         })).runSubscriptionOn(Infrastructure.getDefaultWorkerPool());
+    }
+
+    private Set<PartyId> findBlockedParties(TenantId tenantId, PartyId viewer, UUID[] candidates, Instant at) {
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement ps = connection.prepareStatement(BLOCKED_PARTIES_SQL)) {
+            Array candidateArray = connection.createArrayOf("uuid", candidates);
+            try {
+                ps.setObject(1, viewer.value());
+                ps.setObject(2, tenantId.value());
+                ps.setTimestamp(3, Timestamp.from(at));
+                ps.setTimestamp(4, Timestamp.from(at));
+                ps.setObject(5, viewer.value());
+                ps.setArray(6, candidateArray);
+                ps.setObject(7, viewer.value());
+                ps.setArray(8, candidateArray);
+                Set<PartyId> blocked = new LinkedHashSet<>();
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) blocked.add(new PartyId(rs.getObject("blocked_party_id", UUID.class)));
+                }
+                return Set.copyOf(blocked);
+            } finally {
+                candidateArray.free();
+            }
+        } catch (SQLException failure) {
+            throw new IllegalStateException("Unable to evaluate batched Social Graph block policy", failure);
+        }
     }
 
     private boolean exists(String sql, Binder binder) {

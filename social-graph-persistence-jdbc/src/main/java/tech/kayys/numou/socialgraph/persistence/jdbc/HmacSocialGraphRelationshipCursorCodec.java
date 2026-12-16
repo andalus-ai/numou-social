@@ -52,9 +52,6 @@ public final class HmacSocialGraphRelationshipCursorCodec implements SocialGraph
         this(activeKeyId, keyRing, legacySecret, true);
     }
 
-    HmacSocialGraphRelationshipCursorCodec(String activeKeyId, String keyRing, String legacySecret) {
-        this(activeKeyId, keyRing, legacySecret, true);
-    }
 
     private HmacSocialGraphRelationshipCursorCodec(
             String activeKeyId, String keyRing, String legacySecret, boolean ignored) {
