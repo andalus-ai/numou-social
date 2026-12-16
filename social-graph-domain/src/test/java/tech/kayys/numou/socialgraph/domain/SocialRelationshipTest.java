@@ -30,7 +30,7 @@ class SocialRelationshipTest {
         assertThat(edge.version()).isZero();
         assertThat(edge.isEffectiveAt(CREATED)).isFalse();
         assertThat(edge.isEffectiveAt(LATER)).isTrue();
-        assertThat(edge.provenance()).isEqualTo("directory");
+        assertThat(edge.provenance()).isEqualTo("domain-test");
         assertThat(edge.metadata()).containsEntry("origin", "directory");
     }
 
