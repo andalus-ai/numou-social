@@ -70,10 +70,13 @@ class JdbcSocialGraphRelationshipQueryAdapterPostgresTest {
                 tenant, owner, base.plusSeconds(10), tampered, 2))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Invalid relationship cursor");
+    }
+
+    @Test
     void keysetPaginationUsesRelationshipIdAsDeterministicTieBreaker() throws Exception {
         DataSource ds = dataSource();
         migrate(ds);
-        var adapter = new JdbcSocialGraphRelationshipQueryAdapter(ds);
+        var adapter = adapter(ds);
         TenantId tenant = TenantId.generate();
         PartyId owner = PartyId.generate();
         PartyId lowIdParty = PartyId.generate();
@@ -141,6 +144,8 @@ class JdbcSocialGraphRelationshipQueryAdapterPostgresTest {
         return new JdbcSocialGraphRelationshipQueryAdapter(ds,
                 new HmacSocialGraphRelationshipCursorCodec(
                         "test-only-social-graph-cursor-secret-32-bytes".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    }
+
     private static void insert(DataSource ds, TenantId tenant, PartyId source, PartyId target,
             Instant created, UUID relationshipId) throws Exception {
         String sql = """
