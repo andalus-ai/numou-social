@@ -105,7 +105,7 @@ class JdbcSocialGraphRelationshipQueryAdapterPostgresTest {
     void rejectsInvalidPageSizesAtPersistenceBoundary() throws Exception {
         DataSource ds = dataSource();
         migrate(ds);
-        var adapter = new JdbcSocialGraphRelationshipQueryAdapter(ds);
+        var adapter = adapter(ds);
         TenantId tenant = TenantId.generate();
         PartyId owner = PartyId.generate();
         Instant now = Instant.parse("2026-11-10T10:00:00Z");
