@@ -8,8 +8,9 @@ Reusable social-relationship capability for Numou. Social Graph stores tenant-sc
 - **M2 implemented:** directed FOLLOW, BLOCK and MUTE relationships with tenant-scoped idempotency, audit and transactional outbox.
 - **M3 implemented:** privacy-aware relationship reads, block-aware filtering, bounded keyset pagination and signed cursors.
 - **M4 integration:** the optional host adapter lives in `andalus-ai/numou-security`. This repository now has a cross-repository compatibility workflow that builds the Security adapter against the Social Graph revision under test.
-- **M5 delivery foundation:** PostgreSQL-backed leased outbox claims, aggregate ordering, lease fencing, bounded retry/dead-letter state, publisher-neutral sequential dispatch, and tenant-scoped audited dead-letter redrive are implemented. The delivery guarantee is at-least-once; consumers must be idempotent. A transport-neutral metrics port is available; scheduler wiring remains host-owned.
-- **Optional Quarkus runtime:** `social-graph-runtime-quarkus` provides an opt-in scheduled outbox dispatcher. Scheduling defaults to off and is enabled by host configuration; the application core remains runtime-neutral.\n- **Authoritative persistence:** PostgreSQL. Neo4j is not required and must remain an optional, rebuildable projection if introduced later.
+- **M5 delivery foundation:** PostgreSQL-backed leased outbox claims, aggregate ordering, lease fencing, bounded retry/dead-letter state, publisher-neutral sequential dispatch, and tenant-scoped audited dead-letter redrive are implemented. The delivery guarantee is at-least-once; consumers must be idempotent. A transport-neutral metrics port is available; an optional Quarkus adapter provides scheduled dispatch.
+- **Optional Quarkus runtime:** `social-graph-runtime-quarkus` provides an opt-in scheduled outbox dispatcher. Scheduling defaults to off and is enabled by host configuration; the application core remains runtime-neutral.
+- **Authoritative persistence:** PostgreSQL. Neo4j is not required and must remain an optional, rebuildable projection if introduced later.
 
 The source was recovered from the historical `andalus-ai/numu` Social Graph implementation at commit `173002fcf95e3f314c38efb02caeefb0c0fdc6c8` (M1 Ecosystem identity adapter integration). See [source recovery record](docs/SOURCE-RECOVERY.md).
 
@@ -18,7 +19,9 @@ The source was recovered from the historical `andalus-ai/numu` Social Graph impl
 ```text
 social-graph-domain/           # connection and directed relationship aggregates
 social-graph-spi/              # transaction, policy, query, audit, idempotency and outbox contracts
-social-graph-application/      # commands, authorization, Party resolution and privacy-aware reads\nsocial-graph-runtime-quarkus/  # optional Quarkus scheduler integration\nsocial-graph-persistence-jdbc/ # PostgreSQL unit of work, migrations and adapter tests
+social-graph-application/      # commands, authorization, Party resolution and privacy-aware reads
+social-graph-runtime-quarkus/  # optional Quarkus scheduler integration
+social-graph-persistence-jdbc/ # PostgreSQL unit of work, migrations and adapter tests
 ```
 
 ## Capability behavior
@@ -46,7 +49,7 @@ This repository uses the Numou framework parent and Ecosystem artifacts. The Git
 Local reactor command after bootstrapping the same contracts:
 
 ```bash
-mvn -B -ntp -f pom.xml -pl social-graph-persistence-jdbc -am verify
+mvn -B -ntp -f pom.xml -pl social-graph-persistence-jdbc,social-graph-runtime-quarkus -am verify
 ```
 
 ## Scope boundaries
