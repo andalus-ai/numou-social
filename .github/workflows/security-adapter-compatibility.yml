@@ -77,6 +77,9 @@ jobs:
       - name: Install Foundation contracts
         run: mvn -B -ntp -f numou-core/core/foundation/pom.xml install
 
+      - name: Install Cache contracts
+        run: mvn -B -ntp -f numou-core/core/cache/pom.xml install
+
       - name: Install Ecosystem contracts
         run: mvn -B -ntp -f numou-core/core/ecosystem/pom.xml install
 
