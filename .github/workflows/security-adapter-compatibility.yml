@@ -89,8 +89,8 @@ jobs:
       - name: Verify and install Social Graph artifacts
         run: mvn -B -ntp -Dmaven.test.skip=true -f numou-social/pom.xml -pl social-graph-persistence-jdbc -am install
 
-      - name: Install Security release reactor (excluding optional Social Graph adapter)
-        run: mvn -B -ntp -f numou-security/pom.xml -DskipTests install
+      - name: Install Security core modules required by the Social Graph adapter
+        run: mvn -B -ntp -f numou-security/pom.xml -pl security-domain,security-spi,security-application,security-adapter -am -DskipTests install
 
       - name: Test optional Social Graph Security adapter outside release reactor
         run: mvn -B -ntp -f numou-security/social-graph-adapter/pom.xml test
