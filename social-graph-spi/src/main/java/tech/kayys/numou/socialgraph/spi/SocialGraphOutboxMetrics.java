@@ -1,7 +1,5 @@
 package tech.kayys.numou.socialgraph.spi;
 
-import tech.kayys.numou.socialgraph.application.SocialGraphOutboxDispatchResult;
-
 import java.time.Duration;
 
 /**
@@ -12,11 +10,23 @@ import java.time.Duration;
  * or exception messages as metric labels.
  */
 public interface SocialGraphOutboxMetrics {
-    void dispatchCompleted(SocialGraphOutboxDispatchResult result, Duration elapsed);
+    void dispatchCompleted(int claimed, int published, int deferredOrDeadLettered,
+            int leaseLost, Duration elapsed);
 
     void dispatchFailed(Duration elapsed);
 
     static SocialGraphOutboxMetrics noop() {
-        return NoopSocialGraphOutboxMetrics.INSTANCE;
+        return new SocialGraphOutboxMetrics() {
+            @Override
+            public void dispatchCompleted(int claimed, int published, int deferredOrDeadLettered,
+                    int leaseLost, Duration elapsed) {
+                // Intentionally empty.
+            }
+
+            @Override
+            public void dispatchFailed(Duration elapsed) {
+                // Intentionally empty.
+            }
+        };
     }
 }
