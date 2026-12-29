@@ -6,6 +6,7 @@ import tech.kayys.numou.socialgraph.spi.ClaimedSocialGraphOutboxEvent;
 import tech.kayys.numou.socialgraph.spi.SocialGraphOutboxDeliveryStore;
 import tech.kayys.numou.socialgraph.spi.SocialGraphOutboxPublisher;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
@@ -18,11 +19,13 @@ import java.util.Objects;
 public final class SocialGraphOutboxDispatcher {
     private final SocialGraphOutboxDeliveryStore store;
     private final SocialGraphOutboxPublisher publisher;
+    private final Clock clock;
 
     public SocialGraphOutboxDispatcher(SocialGraphOutboxDeliveryStore store,
-            SocialGraphOutboxPublisher publisher) {
+            SocialGraphOutboxPublisher publisher, Clock clock) {
         this.store = Objects.requireNonNull(store, "store cannot be null");
         this.publisher = Objects.requireNonNull(publisher, "publisher cannot be null");
+        this.clock = Objects.requireNonNull(clock, "clock cannot be null");
     }
 
     public Uni<SocialGraphOutboxDispatchResult> dispatchBatch(
@@ -37,7 +40,7 @@ public final class SocialGraphOutboxDispatcher {
             List<ClaimedSocialGraphOutboxEvent> claimed, Instant now,
             SocialGraphOutboxDispatchPolicy policy) {
         return Multi.createFrom().iterable(claimed)
-                .onItem().transformToUniAndConcatenate(item -> deliver(item, now, policy))
+                .onItem().transformToUniAndConcatenate(item -> deliver(item, policy))
                 .collect().asList()
                 .onItem().transform(outcomes -> new SocialGraphOutboxDispatchResult(
                         claimed.size(),
@@ -46,18 +49,22 @@ public final class SocialGraphOutboxDispatcher {
                         (int) outcomes.stream().filter(Outcome.LEASE_LOST::equals).count()));
     }
 
-    private Uni<Outcome> deliver(ClaimedSocialGraphOutboxEvent claim, Instant now,
+    private Uni<Outcome> deliver(ClaimedSocialGraphOutboxEvent claim,
             SocialGraphOutboxDispatchPolicy policy) {
         return publisher.publish(claim.event())
-                .flatMap(ignored -> store.markPublished(
-                        claim.event().eventId(), claim.leaseToken(), now)
-                        .onItem().transform(updated -> updated ? Outcome.PUBLISHED : Outcome.LEASE_LOST))
-                .onFailure().recoverWithUni(failure -> store.recordFailure(
-                        claim.event().eventId(), claim.leaseToken(), now,
-                        now.plus(policy.retryDelay(claim.attempts())), policy.maxAttempts(),
-                        failureMessage(failure))
-                        .onItem().transform(updated -> updated
-                                ? Outcome.DEFERRED_OR_DEAD_LETTERED : Outcome.LEASE_LOST));
+                .flatMap(ignored -> {
+                    Instant completedAt = clock.instant();
+                    return store.markPublished(claim.event().eventId(), claim.leaseToken(), completedAt)
+                            .onItem().transform(updated -> updated ? Outcome.PUBLISHED : Outcome.LEASE_LOST);
+                })
+                .onFailure().recoverWithUni(failure -> {
+                    Instant failedAt = clock.instant();
+                    return store.recordFailure(claim.event().eventId(), claim.leaseToken(), failedAt,
+                            failedAt.plus(policy.retryDelay(claim.attempts())), policy.maxAttempts(),
+                            failureMessage(failure))
+                            .onItem().transform(updated -> updated
+                                    ? Outcome.DEFERRED_OR_DEAD_LETTERED : Outcome.LEASE_LOST);
+                });
     }
 
     private static String failureMessage(Throwable failure) {
