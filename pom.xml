@@ -22,6 +22,7 @@
     <module>social-graph-domain</module>
     <module>social-graph-spi</module>
     <module>social-graph-application</module>
+    <module>social-graph-runtime-quarkus</module>
     <module>social-graph-persistence-jdbc</module>
   </modules>
 </project>
