@@ -33,12 +33,11 @@ public final class SocialGraphOutboxDispatcher {
         Objects.requireNonNull(now, "now cannot be null");
         Objects.requireNonNull(policy, "policy cannot be null");
         return store.claimDue(now, now.plus(policy.leaseDuration()), policy.batchSize())
-                .flatMap(claimed -> dispatchSequentially(claimed, now, policy));
+                .flatMap(claimed -> dispatchSequentially(claimed, policy));
     }
 
     private Uni<SocialGraphOutboxDispatchResult> dispatchSequentially(
-            List<ClaimedSocialGraphOutboxEvent> claimed, Instant now,
-            SocialGraphOutboxDispatchPolicy policy) {
+            List<ClaimedSocialGraphOutboxEvent> claimed, SocialGraphOutboxDispatchPolicy policy) {
         return Multi.createFrom().iterable(claimed)
                 .onItem().transformToUniAndConcatenate(item -> deliver(item, policy))
                 .collect().asList()
