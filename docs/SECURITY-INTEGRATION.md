@@ -1,54 +1,81 @@
 # Security host integration contract
 
-## Supported in M1
+## Supported Social Graph contracts
 
-Social Graph exposes a public composition boundary through
-`SocialGraphCommandFacade.compose(...)`. The factory wires the package-private
-command service while leaving infrastructure and trust decisions to the host.
+Social Graph exposes a public application boundary through
+`SocialGraphCommandFacade.compose(...)` and
+`SocialGraphRelationshipReadFacade`. The internal command and read services
+remain behind the application boundary; hosts provide trusted identity,
+authorization, persistence and profile-visibility adapters.
 
-Required trusted ports:
+Current supported behavior:
 
-- `SocialGraphUnitOfWork`: atomic PostgreSQL state, idempotency, audit and outbox.
+- M1: tenant-scoped bilateral connection lifecycle (request, accept, reject,
+  cancel and remove).
+- M2: directed FOLLOW, BLOCK and MUTE edges, including inverse commands,
+  idempotency-key serialization, audit and transactional outbox.
+- M3: privacy-aware following/follower reads, block-aware filtering, bounded
+  keyset pagination and signed cursors.
+
+Required trusted ports and adapters:
+
+- `SocialGraphUnitOfWork`: atomic PostgreSQL state, idempotency, audit and
+  outbox persistence.
 - `PartyDirectoryPort`: confirms canonical Ecosystem Party activity.
 - `SocialGraphActorResolver`: resolves verified issuer/subject + tenant to a
-  canonical Party; must never infer Party identity from matching UUIDs.
+  canonical Party; never infer Party identity from matching UUIDs.
 - `SocialGraphAuthorizationPort`: fail-closed capability authorization.
+- `SocialGraphRelationshipQueryPort` and
+  `SocialGraphRelationshipPolicyPort`: tenant-scoped relationship reads and
+  graph policy checks.
+- `SocialGraphRelationshipVisibilityPort`: authoritative profile visibility
+  and consent decisions. Missing or ambiguous visibility providers must deny
+  reads; following a Party is not permission to view that Party's profile.
 - `Clock`: explicit time source for deterministic behavior and tests.
 
-The host must derive tenant and issuer/subject from a verified security context.
+The host must derive tenant and issuer/subject from verified security context.
 Never accept tenant, principal, issuer or subject from caller-controlled command
 fields. The facade rejects missing identity associations and cross-tenant
 resolver results before command execution.
 
-## Current Security repository status
+## Numou Security adapter
 
-`andalus-ai/numou-security/social-graph-adapter` already contains:
+`andalus-ai/numou-security/social-graph-adapter` provides the host-side
+integration:
 
-- a bridge from verified request security context to the Security domain context;
 - OIDC issuer/subject extraction from the validated JWT principal;
 - tenant-membership and `social-graph:create/perform/read` permission checks;
-- authenticated connection command and relationship-read gateways;
-- tests for missing context, missing identity, cross-tenant context and denied
-  permissions.
+- authenticated connection and Follow/Block/Mute command gateways;
+- authenticated following/follower read gateways;
+- CDI composition of Social Graph command, query and policy ports;
+- fail-closed relationship reads when an authoritative visibility provider is
+  absent.
 
-However, the Security root Maven reactor currently excludes this adapter from
-its release module list. Its current implementation also expects later Social
-Graph contracts for `SocialRelationship`, follow/block/mute commands, policy
-ports and relationship-read pages. Those contracts are not part of the
-recovered M1 source.
+The Security root Maven reactor intentionally keeps this optional adapter out
+of its normal release module list. Its dependency on Social Graph is an
+integration boundary, not a reason for Social Graph to depend on Security.
 
-Do not add the adapter to a release reactor until those dependencies are
-implemented and both repositories verify together. Do not weaken the Security
-gateway by accepting caller-supplied tenant or identity data to make the
-composition compile.
+## Cross-repository verification
 
-## Next integration gates
+The `Security Adapter Compatibility` workflow in this repository checks the
+Social Graph revision under test against the current `main` branch of
+`andalus-ai/numou-security`. It bootstraps the pinned Numou Core build
+contracts, installs the Social Graph reactor artifacts, builds the Security
+release reactor, and runs the optional adapter's tests.
 
-1. Add directional Follow, Block and Mute domain behavior with tenant-scoped
-   persistence, idempotency, audit and outbox.
-2. Add relationship query and visibility-policy ports; default to deny when
-   the host has no authoritative profile visibility implementation.
-3. Align the Social Graph public command/read facades with the Security adapter.
-4. Add a cross-repository CI workflow that checks out pinned Social Graph and
-   Security revisions and verifies the adapter against the public contracts.
-5. Only then enable `social-graph-adapter` in the Security release reactor.
+This compatibility workflow is a prerequisite for enabling the adapter in
+Security's release reactor. It does not itself change Security's release
+composition. Keep tenant and identity derivation inside the trusted Security
+boundary; never weaken gateways to accept caller-supplied tenant or identity
+data to make composition compile.
+
+## Persistence and privacy invariants
+
+- PostgreSQL is authoritative. Any future graph projection must be optional,
+  tenant-scoped and rebuildable from durable source data.
+- BLOCK enforcement is symmetric even though the stored edge is directed;
+  MUTE remains directional and viewer-owned.
+- Relationship IDs, cursors and graph paths are not authorization.
+- Profile visibility, consent, moderation and retention remain explicit policy
+  decisions; do not expose unrestricted graph traversal or cross-tenant
+  discovery.

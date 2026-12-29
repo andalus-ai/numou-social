@@ -1,12 +1,13 @@
 # Numou Social Graph
 
-Reusable social-relationship capability for Numou. The initial recovered implementation is a PostgreSQL-backed connection foundation over canonical Ecosystem `PartyId` references.
+Reusable social-relationship capability for Numou. Social Graph stores tenant-scoped relationships between canonical Ecosystem `PartyId` references; it does not create duplicate Person or Organization master records.
 
 ## Repository status
 
-- **Recovered:** M1 domain, SPI, application, PostgreSQL JDBC adapter, Flyway migration and tests.
-- **Not yet verified here:** standalone Maven resolution/build, PostgreSQL/Testcontainers execution, release packaging and host-runtime composition.
-- **Not included in this repository:** the optional Security host adapter. It belongs at the Security integration boundary and must be aligned with the current `numou-security` contracts.
+- **M1 implemented:** bilateral connection lifecycle and trusted Party resolution.
+- **M2 implemented:** directed FOLLOW, BLOCK and MUTE relationships with tenant-scoped idempotency, audit and transactional outbox.
+- **M3 implemented:** privacy-aware relationship reads, block-aware filtering, bounded keyset pagination and signed cursors.
+- **M4 integration:** the optional host adapter lives in `andalus-ai/numou-security`. This repository now has a cross-repository compatibility workflow that builds the Security adapter against the Social Graph revision under test.
 - **Authoritative persistence:** PostgreSQL. Neo4j is not required and must remain an optional, rebuildable projection if introduced later.
 
 The source was recovered from the historical `andalus-ai/numu` Social Graph implementation at commit `173002fcf95e3f314c38efb02caeefb0c0fdc6c8` (M1 Ecosystem identity adapter integration). See [source recovery record](docs/SOURCE-RECOVERY.md).
@@ -14,51 +15,42 @@ The source was recovered from the historical `andalus-ai/numu` Social Graph impl
 ## Module layout
 
 ```text
-social-graph-domain/          # connection lifecycle and domain invariants
-social-graph-spi/             # transaction, audit, idempotency and outbox contracts
-social-graph-application/     # command facade, authorization and Party resolution ports
-social-graph-persistence-jdbc/ # PostgreSQL unit of work, migration and adapter tests
+social-graph-domain/           # connection and directed relationship aggregates
+social-graph-spi/              # transaction, policy, query, audit, idempotency and outbox contracts
+social-graph-application/      # commands, authorization, Party resolution and privacy-aware reads
+social-graph-persistence-jdbc/ # PostgreSQL unit of work, migrations and adapter tests
 ```
 
-## M1 behavior recovered
+## Capability behavior
 
 - Tenant-scoped bilateral connection lifecycle: request, accept, reject, cancel and remove.
-- Canonical Ecosystem Party references; no duplicate Person or Organization identity.
-- Actor resolution through an explicit tenant-scoped issuer/subject-to-Party association.
-- Authorization port checked before Party validation or persistence. Identity association alone is not tenant membership or permission.
-- Tenant-scoped idempotency with command-fingerprint protection.
-- Optimistic version checks and duplicate pending/active pair protection.
-- Append-only actor-attributed audit history.
-- Connection state, idempotency, audit and durable outbox intent committed in one JDBC transaction.
+- Directed FOLLOW, BLOCK and MUTE edges with explicit inverse commands.
+- Canonical Ecosystem Party references and tenant-scoped issuer/subject-to-Party association; identity linkage is not tenant membership or authorization.
+- Fail-closed command authorization and profile-visibility policy.
+- Symmetric block enforcement and directional mute semantics.
+- Tenant-scoped idempotency, optimistic version checks, append-only audit history and transactional outbox intent.
+- Privacy-aware following/follower reads with keyset pagination and signed cursors.
 
 ## Security boundary
 
-A host must authenticate requests and derive tenant, issuer and subject only from verified security context. Never accept them from request bodies, headers or query parameters as caller-controlled identity. The host must provide a fail-closed `SocialGraphAuthorizationPort` that verifies tenant membership and action permission.
+A host must authenticate requests and derive tenant, issuer and subject only from verified security context. Never accept them from request bodies, headers or query parameters as caller-controlled identity. The host must provide a fail-closed `SocialGraphAuthorizationPort` that verifies tenant membership and action permission, plus an authoritative profile visibility provider for relationship reads.
 
 Do not equate `UserId`, `PersonRef`, `OrganizationId`, driver IDs or other domain identifiers with `PartyId` based on UUID equality. Use explicit Ecosystem associations.
 
+See [Security integration contract](docs/SECURITY-INTEGRATION.md). The Security adapter remains owned by `numou-security`; this repository verifies cross-repository compatibility without introducing a reverse dependency.
+
 ## Build
 
-This repository uses the Numou framework parent and Ecosystem artifacts. The GitHub Actions workflow bootstraps the required parent, Foundation and Ecosystem reactors from the pinned Numou Core source revision before verifying Social Graph. Run the same bootstrap sequence locally or configure equivalent published artifacts before running:
+This repository uses the Numou framework parent and Ecosystem artifacts. The GitHub Actions workflows bootstrap the required parent, Foundation and Ecosystem reactors from the pinned Numou Core source revision before verifying Social Graph.
+
+Local reactor command after bootstrapping the same contracts:
 
 ```bash
 mvn -B -ntp -f pom.xml -pl social-graph-persistence-jdbc -am verify
 ```
 
-The original source verification record explicitly did not claim an M1 build or PostgreSQL/Testcontainers pass. Treat the build above as the target command until it is run successfully in this extracted repository.
-
-## Security host integration
-
-Use `SocialGraphCommandFacade.compose(...)` to compose the M1 command service
-from trusted host ports without exposing the internal service implementation.
-See [Security integration contract](docs/SECURITY-INTEGRATION.md) for the
-verified-context requirements and the current cross-repository compatibility
-gates. The Security adapter is not yet enabled in its release reactor because
-its Follow/Block/Mute and relationship-read dependencies belong to later
-Social Graph milestones.
-
 ## Scope boundaries
 
-Social Graph owns social edges and their policy lifecycle. It does not own CRM customer/supplier relationships, organization membership, workforce employment, driver/fleet assignment, identity credentials, profiles, content feeds or community membership. Integrate those capabilities through public contracts; do not duplicate their aggregates.
+Social Graph owns social edges and graph-specific policy. It does not own CRM customer/supplier relationships, organization membership, workforce employment, driver/fleet assignment, identity credentials, profile data, content feeds or community membership. Integrate those capabilities through public contracts; do not duplicate their aggregates.
 
-Follow/block/mute, privacy-aware reads, notification suppression, feed, graph projection and public APIs are later milestones. Do not expose unrestricted graph traversal or cross-tenant relationship discovery.
+Social Feed, Community, Interaction, Discovery and Moderation are separate capability areas; do not grow the relationship graph into a general-purpose content or messaging backend.
