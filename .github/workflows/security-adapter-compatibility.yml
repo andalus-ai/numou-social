@@ -77,14 +77,20 @@ jobs:
       - name: Install Foundation contracts
         run: mvn -B -ntp -f numou-core/core/foundation/pom.xml install
 
+      - name: Install Cache contracts
+        run: mvn -B -ntp -f numou-core/core/cache/pom.xml install
+
+      - name: Install Observability API and application contracts
+        run: mvn -B -ntp -f numou-core/core/observability/pom.xml -pl observability-api,observability-application -am install
+
       - name: Install Ecosystem contracts
         run: mvn -B -ntp -f numou-core/core/ecosystem/pom.xml install
 
       - name: Verify and install Social Graph artifacts
         run: mvn -B -ntp -Dmaven.test.skip=true -f numou-social/pom.xml -pl social-graph-persistence-jdbc -am install
 
-      - name: Build Security adapter and required reactor modules
-        run: mvn -B -ntp -f numou-security/pom.xml -pl social-graph-adapter -am -DskipTests install
+      - name: Install Security core modules required by the Social Graph adapter
+        run: mvn -B -ntp -f numou-security/pom.xml -pl security-domain,security-spi,security-application,security-adapter -am -DskipTests install
 
-      - name: Test optional Social Graph Security adapter
+      - name: Test optional Social Graph Security adapter outside release reactor
         run: mvn -B -ntp -f numou-security/social-graph-adapter/pom.xml test

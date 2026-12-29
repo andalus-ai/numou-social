@@ -61,7 +61,9 @@ The `Security Adapter Compatibility` workflow in this repository checks the
 Social Graph revision under test against the current `main` branch of
 `andalus-ai/numou-security`. It bootstraps the pinned Numou Core build
 contracts, installs the Social Graph reactor artifacts, builds the Security
-release reactor, and runs the optional adapter's tests.
+core modules required by the optional adapter, and runs that adapter's tests.
+Unrelated Security capability modules are intentionally excluded from this
+compatibility gate; the adapter remains outside the Security release reactor.
 
 This compatibility workflow is a prerequisite for enabling the adapter in
 Security's release reactor. It does not itself change Security's release
