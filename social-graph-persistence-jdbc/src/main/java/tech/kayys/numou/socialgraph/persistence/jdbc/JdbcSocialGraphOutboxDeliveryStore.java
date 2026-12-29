@@ -157,8 +157,8 @@ public class JdbcSocialGraphOutboxDeliveryStore implements SocialGraphOutboxDeli
                 : failureMessage.substring(0, Math.min(failureMessage.length(), MAX_ERROR_LENGTH));
         return blocking(() -> updateOne("""
                 UPDATE sg_outbox
-                   SET dead_lettered_at = CASE WHEN attempts >= ? THEN ? ELSE NULL END,
-                       available_at = CASE WHEN attempts >= ? THEN available_at ELSE ? END,
+                   SET dead_lettered_at = CASE WHEN attempts >= ? THEN CAST(? AS TIMESTAMPTZ) ELSE NULL END,
+                       available_at = CASE WHEN attempts >= ? THEN available_at ELSE CAST(? AS TIMESTAMPTZ) END,
                        last_error = ?, lease_token = NULL, leased_until = NULL
                  WHERE event_id = ? AND lease_token = ? AND leased_until > ?
                    AND published_at IS NULL AND dead_lettered_at IS NULL
