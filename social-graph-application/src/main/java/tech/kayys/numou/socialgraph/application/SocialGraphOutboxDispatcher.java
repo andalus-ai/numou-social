@@ -8,6 +8,7 @@ import tech.kayys.numou.socialgraph.spi.SocialGraphOutboxMetrics;
 import tech.kayys.numou.socialgraph.spi.SocialGraphOutboxPublisher;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
@@ -47,7 +48,7 @@ public final class SocialGraphOutboxDispatcher {
                 .onFailure().invoke(failure -> safelyRecordFailed(elapsedSince(startedAt)));
     }
 
-    private SocialGraphOutboxDispatchResult dispatchSequentially(
+    private Uni<SocialGraphOutboxDispatchResult> dispatchSequentially(
             List<ClaimedSocialGraphOutboxEvent> claimed, SocialGraphOutboxDispatchPolicy policy) {
         return Multi.createFrom().iterable(claimed)
                 .onItem().transformToUniAndConcatenate(item -> deliver(item, policy))
@@ -56,8 +57,7 @@ public final class SocialGraphOutboxDispatcher {
                         claimed.size(),
                         (int) outcomes.stream().filter(Outcome.PUBLISHED::equals).count(),
                         (int) outcomes.stream().filter(Outcome.DEFERRED_OR_DEAD_LETTERED::equals).count(),
-                        (int) outcomes.stream().filter(Outcome.LEASE_LOST::equals).count()))
-                .await().indefinitely();
+                        (int) outcomes.stream().filter(Outcome.LEASE_LOST::equals).count()));
     }
 
     private Uni<Outcome> deliver(ClaimedSocialGraphOutboxEvent claim,
@@ -78,7 +78,7 @@ public final class SocialGraphOutboxDispatcher {
                 });
     }
 
-    private void safelyRecordCompleted(SocialGraphOutboxDispatchResult result, java.time.Duration elapsed) {
+    private void safelyRecordCompleted(SocialGraphOutboxDispatchResult result, Duration elapsed) {
         try {
             metrics.dispatchCompleted(result.claimed(), result.published(),
                     result.deferredOrDeadLettered(), result.leaseLost(), elapsed);
@@ -87,7 +87,7 @@ public final class SocialGraphOutboxDispatcher {
         }
     }
 
-    private void safelyRecordFailed(java.time.Duration elapsed) {
+    private void safelyRecordFailed(Duration elapsed) {
         try {
             metrics.dispatchFailed(elapsed);
         } catch (RuntimeException ignored) {
@@ -95,8 +95,8 @@ public final class SocialGraphOutboxDispatcher {
         }
     }
 
-    private static java.time.Duration elapsedSince(long startedAt) {
-        return java.time.Duration.ofNanos(Math.max(0L, System.nanoTime() - startedAt));
+    private static Duration elapsedSince(long startedAt) {
+        return Duration.ofNanos(Math.max(0L, System.nanoTime() - startedAt));
     }
 
     private static String failureMessage(Throwable failure) {
