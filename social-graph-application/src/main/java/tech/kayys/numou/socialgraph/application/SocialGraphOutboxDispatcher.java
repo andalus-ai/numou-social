@@ -4,9 +4,11 @@ import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.Uni;
 import tech.kayys.numou.socialgraph.spi.ClaimedSocialGraphOutboxEvent;
 import tech.kayys.numou.socialgraph.spi.SocialGraphOutboxDeliveryStore;
+import tech.kayys.numou.socialgraph.spi.SocialGraphOutboxMetrics;
 import tech.kayys.numou.socialgraph.spi.SocialGraphOutboxPublisher;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
@@ -19,12 +21,19 @@ import java.util.Objects;
 public final class SocialGraphOutboxDispatcher {
     private final SocialGraphOutboxDeliveryStore store;
     private final SocialGraphOutboxPublisher publisher;
+    private final SocialGraphOutboxMetrics metrics;
     private final Clock clock;
 
     public SocialGraphOutboxDispatcher(SocialGraphOutboxDeliveryStore store,
             SocialGraphOutboxPublisher publisher, Clock clock) {
+        this(store, publisher, SocialGraphOutboxMetrics.noop(), clock);
+    }
+
+    public SocialGraphOutboxDispatcher(SocialGraphOutboxDeliveryStore store,
+            SocialGraphOutboxPublisher publisher, SocialGraphOutboxMetrics metrics, Clock clock) {
         this.store = Objects.requireNonNull(store, "store cannot be null");
         this.publisher = Objects.requireNonNull(publisher, "publisher cannot be null");
+        this.metrics = Objects.requireNonNull(metrics, "metrics cannot be null");
         this.clock = Objects.requireNonNull(clock, "clock cannot be null");
     }
 
@@ -32,8 +41,11 @@ public final class SocialGraphOutboxDispatcher {
             Instant now, SocialGraphOutboxDispatchPolicy policy) {
         Objects.requireNonNull(now, "now cannot be null");
         Objects.requireNonNull(policy, "policy cannot be null");
+        long startedAt = System.nanoTime();
         return store.claimDue(now, now.plus(policy.leaseDuration()), policy.batchSize())
-                .flatMap(claimed -> dispatchSequentially(claimed, policy));
+                .flatMap(claimed -> dispatchSequentially(claimed, policy))
+                .onItem().invoke(result -> safelyRecordCompleted(result, elapsedSince(startedAt)))
+                .onFailure().invoke(failure -> safelyRecordFailed(elapsedSince(startedAt)));
     }
 
     private Uni<SocialGraphOutboxDispatchResult> dispatchSequentially(
@@ -64,6 +76,27 @@ public final class SocialGraphOutboxDispatcher {
                             .onItem().transform(updated -> updated
                                     ? Outcome.DEFERRED_OR_DEAD_LETTERED : Outcome.LEASE_LOST);
                 });
+    }
+
+    private void safelyRecordCompleted(SocialGraphOutboxDispatchResult result, Duration elapsed) {
+        try {
+            metrics.dispatchCompleted(result.claimed(), result.published(),
+                    result.deferredOrDeadLettered(), result.leaseLost(), elapsed);
+        } catch (RuntimeException ignored) {
+            // Telemetry must never change delivery or acknowledgement outcomes.
+        }
+    }
+
+    private void safelyRecordFailed(Duration elapsed) {
+        try {
+            metrics.dispatchFailed(elapsed);
+        } catch (RuntimeException ignored) {
+            // Telemetry must never mask the original dispatch failure.
+        }
+    }
+
+    private static Duration elapsedSince(long startedAt) {
+        return Duration.ofNanos(Math.max(0L, System.nanoTime() - startedAt));
     }
 
     private static String failureMessage(Throwable failure) {
