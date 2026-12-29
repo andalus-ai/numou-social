@@ -15,6 +15,8 @@ import tech.kayys.numou.socialgraph.domain.SocialRelationshipId;
 import tech.kayys.numou.socialgraph.domain.SocialRelationshipType;
 import tech.kayys.numou.socialgraph.spi.SocialGraphIdempotencyRecord;
 import tech.kayys.numou.socialgraph.spi.SocialGraphOutboxEvent;
+import tech.kayys.numou.socialgraph.spi.SocialRelationshipIdempotencyRecord;
+import tech.kayys.numou.socialgraph.spi.SocialRelationshipAuditRecord;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -77,6 +79,83 @@ class JdbcSocialGraphUnitOfWorkPostgresTest {
         assertThat(uow.execute(tx -> tx.findActiveRelationship(
                 tenant, SocialRelationshipType.FOLLOW, source, target)).await().indefinitely())
                 .isEmpty();
+    }
+
+    @Test
+    void concurrentCommandsWithSameTenantKeyCommitOneRelationshipAndOneSetOfSideEffects() throws Exception {
+        DataSource dataSource = dataSource();
+        migrate(dataSource);
+        JdbcSocialGraphUnitOfWork uow = new JdbcSocialGraphUnitOfWork(dataSource);
+        TenantId tenant = TenantId.generate();
+        PartyId actor = PartyId.generate();
+        PartyId target = PartyId.generate();
+        String key = "concurrent-follow-key";
+        String fingerprint = "FOLLOW:" + actor + ":" + target;
+        Instant now = Instant.parse("2026-12-01T00:00:00Z");
+        CountDownLatch firstHasLock = new CountDownLatch(1);
+        CountDownLatch releaseFirst = new CountDownLatch(1);
+        CountDownLatch secondIsStarting = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+
+        try {
+            Future<Boolean> first = executor.submit(() -> uow.execute(tx -> {
+                tx.lockRelationshipIdempotency(tenant, key);
+                firstHasLock.countDown();
+                await(releaseFirst);
+                if (tx.findRelationshipIdempotency(tenant, key).isPresent()) {
+                    return false;
+                }
+                SocialRelationship relationship = SocialRelationship.create(
+                        SocialRelationshipId.generate(), tenant, SocialRelationshipType.FOLLOW,
+                        actor, target, now, now, null, "manual", java.util.Map.of());
+                tx.insertRelationship(relationship);
+                tx.saveRelationshipIdempotency(new SocialRelationshipIdempotencyRecord(
+                        tenant, key, fingerprint, relationship.id(), now));
+                tx.appendRelationshipAudit(new SocialRelationshipAuditRecord(
+                        UUID.randomUUID(), tenant, relationship.id(), actor, "FOLLOW", key, now));
+                tx.appendOutbox(new SocialGraphOutboxEvent(UUID.randomUUID(), tenant, actor,
+                        "RELATIONSHIP", relationship.id().value(), relationship.version(),
+                        "social-graph.relationship.follow.v1", 1, now,
+                        "{\"relationshipId\":\"" + relationship.id() + "\"}"));
+                return true;
+            }).await().indefinitely());
+
+            assertThat(firstHasLock.await(5, TimeUnit.SECONDS)).isTrue();
+            Future<Boolean> second = executor.submit(() -> {
+                secondIsStarting.countDown();
+                return uow.execute(tx -> {
+                    tx.lockRelationshipIdempotency(tenant, key);
+                    return tx.findRelationshipIdempotency(tenant, key)
+                            .map(record -> tx.findRelationship(tenant, record.relationshipId()).isPresent())
+                            .orElse(false);
+                }).await().indefinitely();
+            });
+            assertThat(secondIsStarting.await(5, TimeUnit.SECONDS)).isTrue();
+            // Give the second worker time to reach PostgreSQL and block on the advisory lock.
+            Thread.sleep(150);
+            releaseFirst.countDown();
+
+            assertThat(first.get(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(second.get(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(count(dataSource, "sg_relationship")).isEqualTo(1);
+            assertThat(count(dataSource, "sg_relationship_command_idempotency")).isEqualTo(1);
+            assertThat(count(dataSource, "sg_relationship_audit")).isEqualTo(1);
+            assertThat(count(dataSource, "sg_outbox")).isEqualTo(1);
+        } finally {
+            releaseFirst.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            if (!latch.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out waiting to release the first transaction");
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while waiting for concurrent transaction", interrupted);
+        }
     }
 
     @Test
@@ -151,6 +230,42 @@ class JdbcSocialGraphUnitOfWorkPostgresTest {
             forceRollback.countDown();
             executor.shutdownNow();
         }
+    }
+
+    @Test
+    void commitsRelationshipIdempotencyAuditAndTypedOutboxAtomically() throws Exception {
+        DataSource dataSource = dataSource();
+        migrate(dataSource);
+        JdbcSocialGraphUnitOfWork uow = new JdbcSocialGraphUnitOfWork(dataSource);
+        TenantId tenant = TenantId.generate();
+        PartyId actor = PartyId.generate();
+        PartyId target = PartyId.generate();
+        Instant now = Instant.parse("2026-11-06T00:00:00Z");
+        SocialRelationship relationship = SocialRelationship.create(
+                SocialRelationshipId.generate(), tenant, SocialRelationshipType.FOLLOW,
+                actor, target, now, now, null, "manual", java.util.Map.of());
+
+        uow.execute(tx -> {
+            tx.insertRelationship(relationship);
+            tx.saveRelationshipIdempotency(new SocialRelationshipIdempotencyRecord(
+                    tenant, "follow-key", "FOLLOW:" + actor + ":" + target, relationship.id(), now));
+            tx.appendRelationshipAudit(new SocialRelationshipAuditRecord(
+                    UUID.randomUUID(), tenant, relationship.id(), actor, "FOLLOW", "follow-key", now));
+            tx.appendOutbox(new SocialGraphOutboxEvent(UUID.randomUUID(), tenant, actor,
+                    "RELATIONSHIP", relationship.id().value(), 0,
+                    "social-graph.relationship.follow.v1", 1, now,
+                    "{\"relationshipId\":\"" + relationship.id() + "\"}"));
+            return null;
+        }).await().indefinitely();
+
+        assertThat(uow.execute(tx -> tx.findRelationship(tenant, relationship.id()))
+                .await().indefinitely()).isPresent();
+        assertThat(uow.execute(tx -> tx.findRelationshipIdempotency(tenant, "follow-key"))
+                .await().indefinitely()).contains(new SocialRelationshipIdempotencyRecord(
+                        tenant, "follow-key", "FOLLOW:" + actor + ":" + target, relationship.id(), now));
+        assertThat(count(dataSource, "sg_relationship_audit")).isEqualTo(1);
+        assertThat(count(dataSource, "sg_outbox")).isEqualTo(1);
+        assertThat(count(dataSource, "sg_relationship_command_idempotency")).isEqualTo(1);
     }
 
     @Test
