@@ -69,11 +69,27 @@ lease checks must use the actual completion time, not the time the batch began.
 - Treat payload schema version and event type as compatibility contracts.
 - Do not perform network publication inside the Social Graph write transaction.
 
+## Dead-letter inspection and redrive
+
+The JDBC operations store exposes tenant-scoped dead-letter inspection and
+redrive. Inspection returns event metadata and the last failure, not the event
+payload. Redrive requires a non-blank verified operator subject and an
+operator-supplied reason. It resets the delivery attempt counter, clears the
+terminal marker and schedules the event immediately; the action and previous
+attempt/error state are written to an append-only audit table in the same
+transaction.
+
+The operations port is not an authorization boundary. A host must authorize a
+specific outbox-management capability for the tenant before calling it and
+must derive the operator subject from verified security context. Never expose
+the store directly to an untrusted HTTP or messaging caller. Redrive preserves
+aggregate ordering: later events remain blocked until the redriven event is
+successfully published.
+
 ## Current limitations / next hardening
 
-The initial delivery slice provides claim, acknowledgement, retry and
-dead-letter state transitions. An operator-facing inspection/redrive API,
-metrics/health indicators, scheduler deployment wiring, and a concrete
-Notification adapter are deliberately separate follow-up work. Do not manually
-clear leases or dead-letter timestamps in production without an audited
-operational procedure.
+The initial delivery slice provides claim, acknowledgement, retry,
+dead-letter inspection and audited redrive. Metrics/health indicators,
+scheduler deployment wiring, and a concrete Notification adapter remain
+follow-up work. Do not manually clear leases or dead-letter timestamps in
+production.
