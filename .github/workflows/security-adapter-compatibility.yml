@@ -80,6 +80,9 @@ jobs:
       - name: Install Cache contracts
         run: mvn -B -ntp -f numou-core/core/cache/pom.xml install
 
+      - name: Install Observability API and application contracts
+        run: mvn -B -ntp -f numou-core/core/observability/pom.xml -pl observability-api,observability-application -am install
+
       - name: Install Ecosystem contracts
         run: mvn -B -ntp -f numou-core/core/ecosystem/pom.xml install
 
