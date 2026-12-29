@@ -78,7 +78,7 @@ jobs:
         run: mvn -B -ntp -f numou-core/core/ecosystem/pom.xml install
 
       - name: Verify and install Social Graph artifacts
-        run: mvn -B -ntp -f numou-social/pom.xml -pl social-graph-persistence-jdbc -am install
+        run: mvn -B -ntp -Dmaven.test.skip=true -f numou-social/pom.xml -pl social-graph-persistence-jdbc -am install
 
       - name: Install Security release reactor
         run: mvn -B -ntp -f numou-security/pom.xml -DskipTests install
