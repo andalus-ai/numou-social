@@ -7,6 +7,9 @@ import tech.kayys.numou.foundation.domain.tenant.TenantId;
 import tech.kayys.numou.socialgraph.spi.ClaimedSocialGraphOutboxEvent;
 import tech.kayys.numou.socialgraph.spi.SocialGraphOutboxDeliveryStore;
 import tech.kayys.numou.socialgraph.spi.SocialGraphOutboxEvent;
+import tech.kayys.numou.socialgraph.spi.SocialGraphOutboxMetrics;
+
+import java.time.Duration;
 
 import java.time.Clock;
 import java.time.Instant;
