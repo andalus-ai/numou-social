@@ -72,7 +72,8 @@ lease checks must use the actual completion time, not the time the batch began.
   `numou.social-graph.outbox.scheduler.interval=1s` to enable the scheduled
   job; the default is `off`. The adapter returns the Mutiny `Uni` to Quarkus,
   so the scheduler tracks asynchronous completion and skips overlapping runs
-  within one application instance.\n- Non-Quarkus hosts can schedule
+  within one application instance.
+- Non-Quarkus hosts can schedule
   `SocialGraphOutboxDispatcher.dispatchBatch(now, policy)` using their own
   managed worker. Do not run blocking JDBC on an event loop; the JDBC adapter
   schedules work on Mutiny's worker pool.
