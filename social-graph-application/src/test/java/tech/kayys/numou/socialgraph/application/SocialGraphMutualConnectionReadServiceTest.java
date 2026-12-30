@@ -31,11 +31,13 @@ class SocialGraphMutualConnectionReadServiceTest {
         PartyId visible = PartyId.generate();
         PartyId hidden = PartyId.generate();
         PartyId blocked = PartyId.generate();
+        PartyId blockedByProfileOwner = PartyId.generate();
 
         SocialGraphRelationshipQueryPort queries = queryPort(List.of(
                 new SocialGraphMutualConnection(visible, NOW),
                 new SocialGraphMutualConnection(hidden, NOW.minusSeconds(1)),
-                new SocialGraphMutualConnection(blocked, NOW.minusSeconds(2))));
+                new SocialGraphMutualConnection(blocked, NOW.minusSeconds(2)),
+                new SocialGraphMutualConnection(blockedByProfileOwner, NOW.minusSeconds(3))));
         SocialGraphRelationshipVisibilityPort visibility = new SocialGraphRelationshipVisibilityPort() {
             @Override public Uni<Boolean> canViewProfile(TenantId t, PartyId v, PartyId owner) {
                 return Uni.createFrom().item(true);
@@ -46,7 +48,7 @@ class SocialGraphMutualConnectionReadServiceTest {
             @Override public Uni<java.util.Map<PartyId, Boolean>> canViewProfiles(
                     TenantId t, PartyId v, List<PartyId> owners) {
                 return Uni.createFrom().item(java.util.Map.of(
-                        visible, true, hidden, false, blocked, true));
+                        visible, true, hidden, false, blocked, true, blockedByProfileOwner, true));
             }
         };
         SocialGraphRelationshipPolicyPort policies = new SocialGraphRelationshipPolicyPort() {
@@ -58,7 +60,8 @@ class SocialGraphMutualConnectionReadServiceTest {
             }
             @Override public Uni<Set<PartyId>> blockedParties(
                     TenantId t, PartyId v, List<PartyId> candidates, Instant at) {
-                return Uni.createFrom().item(Set.of(blocked));
+                return Uni.createFrom().item(v.equals(viewer)
+                        ? Set.of(blocked) : Set.of(blockedByProfileOwner));
             }
         };
         var service = new SocialGraphRelationshipReadService(
