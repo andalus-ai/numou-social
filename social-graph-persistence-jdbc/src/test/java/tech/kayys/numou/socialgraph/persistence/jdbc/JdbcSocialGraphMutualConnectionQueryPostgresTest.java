@@ -42,6 +42,7 @@ class JdbcSocialGraphMutualConnectionQueryPostgresTest {
         PartyId commonRecent = PartyId.generate();
         PartyId commonOlder = PartyId.generate();
         PartyId pendingOnly = PartyId.generate();
+        PartyId removedOnly = PartyId.generate();
         PartyId crossTenantOnly = PartyId.generate();
 
         Instant base = Instant.parse("2026-12-01T10:00:00Z");
@@ -51,8 +52,10 @@ class JdbcSocialGraphMutualConnectionQueryPostgresTest {
         insert(ds, tenant, second, commonOlder, "ACTIVE", base.plusSeconds(2));
         insert(ds, tenant, first, pendingOnly, "PENDING", base.plusSeconds(8));
         insert(ds, tenant, second, pendingOnly, "ACTIVE", base.plusSeconds(9));
-        insert(ds, otherTenant, first, crossTenantOnly, "ACTIVE", base.plusSeconds(10));
-        insert(ds, otherTenant, second, crossTenantOnly, "ACTIVE", base.plusSeconds(11));
+        insert(ds, tenant, first, removedOnly, "REMOVED", base.plusSeconds(10));
+        insert(ds, tenant, second, removedOnly, "ACTIVE", base.plusSeconds(11));
+        insert(ds, otherTenant, first, crossTenantOnly, "ACTIVE", base.plusSeconds(12));
+        insert(ds, otherTenant, second, crossTenantOnly, "ACTIVE", base.plusSeconds(13));
 
         var result = adapter.findMutualConnections(tenant, first, second, 10).await().indefinitely();
 
