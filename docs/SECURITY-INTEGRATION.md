@@ -16,6 +16,9 @@ Current supported behavior:
   idempotency-key serialization, audit and transactional outbox.
 - M3: privacy-aware following/follower reads, block-aware filtering, bounded
   keyset pagination and signed cursors.
+- M6: a bounded mutual-connection preview over ACTIVE bilateral connections.
+  It is distinct from follower/following intersections and is exposed through
+  the authenticated relationship read facade.
 
 Required trusted ports and adapters:
 
@@ -31,6 +34,11 @@ Required trusted ports and adapters:
 - `SocialGraphRelationshipVisibilityPort`: authoritative profile visibility
   and consent decisions. Missing or ambiguous visibility providers must deny
   reads; following a Party is not permission to view that Party's profile.
+  Mutual-connection previews additionally require an explicit
+  `canViewRelationshipContext` decision. The default implementation returns
+  false, so a host must opt in deliberately. Before results are returned, the
+  host's profile-visibility policy is evaluated from both the viewer's and
+  profile owner's perspectives, and block policy is applied against both.
 - `Clock`: explicit time source for deterministic behavior and tests.
 
 The host must derive tenant and issuer/subject from verified security context.
@@ -47,6 +55,10 @@ integration:
 - tenant-membership and `social-graph:create/perform/read` permission checks;
 - authenticated connection and Follow/Block/Mute command gateways;
 - authenticated following/follower read gateways;
+- the Social Graph application facade now exposes mutual-connection previews;
+  a host gateway should expose this only after its visibility provider
+  implements explicit relationship-context policy. The existing adapter's
+  default is intentionally deny.
 - CDI composition of Social Graph command, query and policy ports;
 - fail-closed relationship reads when an authoritative visibility provider is
   absent.
@@ -73,8 +85,10 @@ data to make composition compile.
 
 ## Persistence and privacy invariants
 
-- PostgreSQL is authoritative. Any future graph projection must be optional,
-  tenant-scoped and rebuildable from durable source data.
+- PostgreSQL/JDBC is the implemented baseline for the first Preneur rollout.
+  A first-class authoritative Neo4j profile remains a proposal in ADR-001 and
+  requires complete transactional and operational parity before production
+  enablement. Never dual-write authoritative graph state.
 - BLOCK enforcement is symmetric even though the stored edge is directed;
   MUTE remains directional and viewer-owned.
 - Relationship IDs, cursors and graph paths are not authorization.
