@@ -24,5 +24,6 @@
     <module>social-graph-application</module>
     <module>social-graph-runtime-quarkus</module>
     <module>social-graph-persistence-jdbc</module>
+    <module>social-graph-persistence-neo4j</module>
   </modules>
 </project>
