@@ -20,6 +20,19 @@ public interface SocialGraphRelationshipVisibilityPort {
     Uni<Boolean> canViewProfile(TenantId tenantId, PartyId viewer, PartyId profileOwner);
 
     /**
+     * Explicit permission to reveal relationship context for a profile owner.
+     * Hosts must override this to opt in; the default is fail-closed so a
+     * profile being viewable does not automatically expose its connections.
+     */
+    default Uni<Boolean> canViewRelationshipContext(
+            TenantId tenantId, PartyId viewer, PartyId profileOwner) {
+        Objects.requireNonNull(tenantId, "tenantId cannot be null");
+        Objects.requireNonNull(viewer, "viewer cannot be null");
+        Objects.requireNonNull(profileOwner, "profileOwner cannot be null");
+        return Uni.createFrom().item(false);
+    }
+
+    /**
      * Batch boundary for a bounded relationship page. Hosts should override
      * this method with one policy-service/database batch operation. The
      * compatibility implementation preserves correctness for existing hosts
