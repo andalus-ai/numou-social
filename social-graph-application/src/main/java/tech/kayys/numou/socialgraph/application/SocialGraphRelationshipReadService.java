@@ -69,17 +69,17 @@ public final class SocialGraphRelationshipReadService {
                     "limit must be between 1 and " + MAX_MUTUAL_CONNECTION_PREVIEW);
         }
         if (viewer.equals(profileOwner)) {
-            return Uni.createFrom().item(List.of());
+            return Uni.createFrom().item(List.<SocialGraphMutualConnectionReadEntry>of());
         }
         return visibility.canViewRelationshipContext(tenantId, viewer, profileOwner)
                 .flatMap(contextVisible -> {
                     if (!Boolean.TRUE.equals(contextVisible)) {
-                        return Uni.createFrom().item(List.of());
+                        return Uni.createFrom().item(List.<SocialGraphMutualConnectionReadEntry>of());
                     }
                     return policies.isBlocked(tenantId, viewer, profileOwner)
                             .flatMap(blocked -> {
                                 if (Boolean.TRUE.equals(blocked)) {
-                                    return Uni.createFrom().item(List.of());
+                                    return Uni.createFrom().item(List.<SocialGraphMutualConnectionReadEntry>of());
                                 }
                                 return queries.findMutualConnections(tenantId, viewer, profileOwner, limit)
                                         .flatMap(mutuals -> filterVisibleMutuals(
@@ -104,7 +104,7 @@ public final class SocialGraphRelationshipReadService {
                                 java.util.LinkedHashMap::new),
                         map -> List.copyOf(map.values())));
         if (safeMutuals.isEmpty()) {
-            return Uni.createFrom().item(List.of());
+            return Uni.createFrom().item(List.<SocialGraphMutualConnectionReadEntry>of());
         }
         List<PartyId> candidates = safeMutuals.stream()
                 .map(SocialGraphMutualConnection::partyId).toList();
@@ -163,7 +163,7 @@ public final class SocialGraphRelationshipReadService {
                 .distinct()
                 .toList();
         if (candidates.isEmpty()) {
-            return Uni.createFrom().item(List.of());
+            return Uni.createFrom().item(List.<SocialGraphMutualConnectionReadEntry>of());
         }
         // Two page-level policy calls replace up to 2N sequential checks.
         return visibility.canViewProfiles(tenantId, viewer, candidates)
