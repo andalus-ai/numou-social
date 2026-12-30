@@ -109,13 +109,20 @@ public final class SocialGraphRelationshipReadService {
         List<PartyId> candidates = safeMutuals.stream()
                 .map(SocialGraphMutualConnection::partyId).toList();
         return visibility.canViewProfiles(tenantId, viewer, candidates)
-                .flatMap(visible -> policies.blockedParties(tenantId, viewer, candidates)
-                        .map(blocked -> safeMutuals.stream()
-                                .filter(item -> Boolean.TRUE.equals(visible.get(item.partyId())))
-                                .filter(item -> !blocked.contains(item.partyId()))
-                                .map(item -> new SocialGraphMutualConnectionReadEntry(
-                                        item.partyId(), item.connectedAt()))
-                                .toList()));
+                .flatMap(visibleToViewer -> visibility.canViewProfiles(tenantId, profileOwner, candidates)
+                        .flatMap(visibleToOwner -> policies.blockedParties(tenantId, viewer, candidates)
+                                .flatMap(blockedWithViewer -> policies.blockedParties(
+                                        tenantId, profileOwner, candidates)
+                                        .map(blockedWithOwner -> safeMutuals.stream()
+                                                .filter(item -> Boolean.TRUE.equals(
+                                                        visibleToViewer.get(item.partyId())))
+                                                .filter(item -> Boolean.TRUE.equals(
+                                                        visibleToOwner.get(item.partyId())))
+                                                .filter(item -> !blockedWithViewer.contains(item.partyId()))
+                                                .filter(item -> !blockedWithOwner.contains(item.partyId()))
+                                                .map(item -> new SocialGraphMutualConnectionReadEntry(
+                                                        item.partyId(), item.connectedAt()))
+                                                .toList()))));
     }
 
     private Uni<SocialGraphRelationshipReadPage> read(
