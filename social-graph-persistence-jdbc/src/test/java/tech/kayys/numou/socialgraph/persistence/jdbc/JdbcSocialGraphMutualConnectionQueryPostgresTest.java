@@ -14,8 +14,6 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.Timestamp;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -96,9 +94,9 @@ class JdbcSocialGraphMutualConnectionQueryPostgresTest {
 
     private static void insert(DataSource ds, TenantId tenant, PartyId first, PartyId second,
             String status, Instant updatedAt) throws Exception {
-        UUID low = Comparator.comparing(UUID::toString).compare(first.value(), second.value()) < 0
-                ? first.value() : second.value();
-        UUID high = low.equals(first.value()) ? second.value() : first.value();
+        boolean firstIsLow = first.value().toString().compareTo(second.value().toString()) < 0;
+        UUID low = firstIsLow ? first.value() : second.value();
+        UUID high = firstIsLow ? second.value() : first.value();
         String sql = """
                 INSERT INTO sg_connection
                 (tenant_id, connection_id, requester_party_id, recipient_party_id, pair_low, pair_high,
