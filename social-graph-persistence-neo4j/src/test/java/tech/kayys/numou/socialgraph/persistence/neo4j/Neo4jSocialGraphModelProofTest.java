@@ -13,10 +13,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @Testcontainers(disabledWithoutDocker = true)
 class Neo4jSocialGraphModelProofTest {
+    private static final String TEST_PASSWORD = "social-graph-test-password";
+
     @Container
     private static final Neo4jContainer<?> NEO4J =
             new Neo4jContainer<>("neo4j:5.26-community")
-                    .withAdminPassword("social-graph-test-password");
+                    .withAdminPassword(TEST_PASSWORD);
 
     @Test
     void compositeIdentityConstraintsKeepPartyAndRelationshipIdentityTenantScoped() {
@@ -118,6 +120,6 @@ class Neo4jSocialGraphModelProofTest {
     private static Driver driver() {
         return GraphDatabase.driver(
                 NEO4J.getBoltUrl(),
-                AuthTokens.basic("neo4j", NEO4J.getAdminPassword()));
+                AuthTokens.basic("neo4j", TEST_PASSWORD));
     }
 }
