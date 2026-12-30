@@ -6,6 +6,7 @@ import io.smallrye.mutiny.Uni;
 import io.smallrye.mutiny.infrastructure.Infrastructure;
 import tech.kayys.numou.ecosystem.domain.party.PartyId;
 import tech.kayys.numou.foundation.domain.tenant.TenantId;
+import tech.kayys.numou.socialgraph.spi.SocialGraphMutualConnection;
 import tech.kayys.numou.socialgraph.spi.SocialGraphRelationshipCursorCodec;
 import tech.kayys.numou.socialgraph.spi.SocialGraphRelationshipCursorPosition;
 import tech.kayys.numou.socialgraph.spi.SocialGraphRelationshipListEntry;
@@ -24,10 +25,11 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
-/** PostgreSQL keyset query adapter; tenant scope is mandatory in every statement. */
+/** PostgreSQL query adapter; tenant scope is mandatory in every statement. */
 @ApplicationScoped
 public class JdbcSocialGraphRelationshipQueryAdapter implements SocialGraphRelationshipQueryPort {
     private static final int MAX_PAGE_SIZE = 100;
+    private static final int MAX_MUTUAL_CONNECTION_PREVIEW = 50;
     private final DataSource dataSource;
     private final SocialGraphRelationshipCursorCodec cursors;
 
@@ -48,6 +50,81 @@ public class JdbcSocialGraphRelationshipQueryAdapter implements SocialGraphRelat
     public Uni<SocialGraphRelationshipQueryPage> findFollowers(
             TenantId tenantId, PartyId followed, Instant at, String cursor, int limit) {
         return query(tenantId, followed, at, cursor, limit, false);
+    }
+
+    @Override
+    public Uni<List<SocialGraphMutualConnection>> findMutualConnections(
+            TenantId tenantId, PartyId first, PartyId second, int limit) {
+        Objects.requireNonNull(tenantId, "tenantId cannot be null");
+        Objects.requireNonNull(first, "first cannot be null");
+        Objects.requireNonNull(second, "second cannot be null");
+        if (first.equals(second)) {
+            throw new IllegalArgumentException("Mutual connection endpoints must be different Parties");
+        }
+        if (limit < 1 || limit > MAX_MUTUAL_CONNECTION_PREVIEW) {
+            throw new IllegalArgumentException(
+                    "limit must be between 1 and " + MAX_MUTUAL_CONNECTION_PREVIEW);
+        }
+        return Uni.createFrom().item(() -> queryMutualConnections(tenantId, first, second, limit))
+                .runSubscriptionOn(Infrastructure.getDefaultWorkerPool());
+    }
+
+    private List<SocialGraphMutualConnection> queryMutualConnections(
+            TenantId tenantId, PartyId first, PartyId second, int limit) {
+        String sql = """
+                WITH first_connections AS (
+                    SELECT CASE WHEN requester_party_id = ? THEN recipient_party_id
+                                ELSE requester_party_id END AS mutual_party_id,
+                           updated_at AS connected_at
+                      FROM sg_connection
+                     WHERE tenant_id = ?
+                       AND status = 'ACTIVE'
+                       AND (requester_party_id = ? OR recipient_party_id = ?)
+                ),
+                second_connections AS (
+                    SELECT CASE WHEN requester_party_id = ? THEN recipient_party_id
+                                ELSE requester_party_id END AS mutual_party_id,
+                           updated_at AS connected_at
+                      FROM sg_connection
+                     WHERE tenant_id = ?
+                       AND status = 'ACTIVE'
+                       AND (requester_party_id = ? OR recipient_party_id = ?)
+                )
+                SELECT first_side.mutual_party_id AS party_id,
+                       GREATEST(first_side.connected_at, second_side.connected_at) AS connected_at
+                  FROM first_connections first_side
+                  JOIN second_connections second_side
+                    ON second_side.mutual_party_id = first_side.mutual_party_id
+                 WHERE first_side.mutual_party_id <> ?
+                   AND first_side.mutual_party_id <> ?
+                 ORDER BY connected_at DESC, first_side.mutual_party_id ASC
+                 LIMIT ?
+                """;
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setObject(1, first.value());
+            statement.setObject(2, tenantId.value());
+            statement.setObject(3, first.value());
+            statement.setObject(4, first.value());
+            statement.setObject(5, second.value());
+            statement.setObject(6, tenantId.value());
+            statement.setObject(7, second.value());
+            statement.setObject(8, second.value());
+            statement.setObject(9, first.value());
+            statement.setObject(10, second.value());
+            statement.setInt(11, limit);
+            List<SocialGraphMutualConnection> results = new ArrayList<>(limit);
+            try (ResultSet result = statement.executeQuery()) {
+                while (result.next()) {
+                    results.add(new SocialGraphMutualConnection(
+                            new PartyId(result.getObject("party_id", UUID.class)),
+                            result.getTimestamp("connected_at").toInstant()));
+                }
+            }
+            return List.copyOf(results);
+        } catch (SQLException failure) {
+            throw new IllegalStateException("Unable to query mutual Social Graph connections", failure);
+        }
     }
 
     private Uni<SocialGraphRelationshipQueryPage> query(
