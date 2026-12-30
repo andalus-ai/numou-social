@@ -52,5 +52,5 @@ jobs:
       - name: Install Ecosystem contracts
         run: mvn -B -ntp -DskipTests=false -f numou-core/core/ecosystem/pom.xml install
 
-      - name: Verify Social Graph reactor
-        run: mvn -B -ntp -f pom.xml -pl social-graph-persistence-jdbc -am verify
+      - name: Verify Social Graph persistence and optional Quarkus runtime adapters
+        run: mvn -B -ntp -f pom.xml -pl social-graph-persistence-jdbc,social-graph-runtime-quarkus -am verify

@@ -17,6 +17,10 @@ claim exactly-once delivery.
 Social Graph has no dependency on Notification, Kafka, RabbitMQ, or another
 transport. A composed host supplies the publisher adapter and scheduler.
 
+The optional `social-graph-runtime-quarkus` module provides a Quarkus
+`@Scheduled` adapter. It is not a dependency of the domain, SPI, application or
+JDBC modules. Hosts that do not use Quarkus should not include it.
+
 ## Claim and ordering protocol
 
 1. A dispatcher claims due rows in one PostgreSQL statement.
@@ -62,9 +66,17 @@ lease checks must use the actual completion time, not the time the batch began.
 
 - Provide a `SocialGraphOutboxPublisher` adapter that maps the versioned
   `SocialGraphOutboxEvent` envelope to the host's durable event transport.
-- Schedule `SocialGraphOutboxDispatcher.dispatchBatch(now, policy)` from a
-  managed worker or scheduled job. Do not run blocking JDBC on an event loop;
-  the JDBC adapter schedules work on Mutiny's worker pool.
+- For Quarkus hosts, include `numou-social-graph-runtime-quarkus` and provide
+  CDI beans for `SocialGraphOutboxDispatcher`, `SocialGraphOutboxDispatchPolicy`
+  and a UTC `Clock`. Set
+  `numou.social-graph.outbox.scheduler.interval=1s` to enable the scheduled
+  job; the default is `off`. The adapter returns the Mutiny `Uni` to Quarkus,
+  so the scheduler tracks asynchronous completion and skips overlapping runs
+  within one application instance.
+- Non-Quarkus hosts can schedule
+  `SocialGraphOutboxDispatcher.dispatchBatch(now, policy)` using their own
+  managed worker. Do not run blocking JDBC on an event loop; the JDBC adapter
+  schedules work on Mutiny's worker pool.
 - Make consumer handlers idempotent by `eventId`.
 - Treat payload schema version and event type as compatibility contracts.
 - Do not perform network publication inside the Social Graph write transaction.
@@ -88,8 +100,9 @@ successfully published.
 
 ## Current limitations / next hardening
 
-The initial delivery slice provides claim, acknowledgement, retry,
-dead-letter inspection and audited redrive. Metrics/health indicators,
-scheduler deployment wiring, and a concrete Notification adapter remain
-follow-up work. Do not manually clear leases or dead-letter timestamps in
-production.
+The delivery capability provides claim, acknowledgement, retry, dead-letter
+inspection, audited redrive and transport-neutral dispatch metrics. The
+optional Quarkus adapter provides host scheduler wiring; non-Quarkus hosts
+supply their own scheduler. A concrete Notification adapter and operational
+health endpoint remain host-level integrations. Do not manually clear leases
+or dead-letter timestamps in production.
