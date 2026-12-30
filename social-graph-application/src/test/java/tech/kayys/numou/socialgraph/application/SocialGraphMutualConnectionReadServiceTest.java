@@ -93,9 +93,17 @@ class SocialGraphMutualConnectionReadServiceTest {
                 return Uni.createFrom().item(List.of());
             }
         };
+        SocialGraphRelationshipVisibilityPort visibility = new SocialGraphRelationshipVisibilityPort() {
+            @Override public Uni<Boolean> canViewProfile(TenantId t, PartyId v, PartyId p) {
+                return Uni.createFrom().item(true);
+            }
+            @Override public Uni<Boolean> canViewRelationshipContext(TenantId t, PartyId v, PartyId p) {
+                return Uni.createFrom().item(true);
+            }
+        };
         var service = new SocialGraphRelationshipReadService(
                 queries,
-                (t, v, p) -> Uni.createFrom().item(true),
+                visibility,
                 new SocialGraphPolicyService(new SocialGraphRelationshipPolicyPort() {
                     @Override public Uni<Boolean> isBlocked(TenantId t, PartyId a, PartyId b, Instant at) {
                         return Uni.createFrom().item(true);
