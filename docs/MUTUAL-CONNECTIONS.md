@@ -27,7 +27,7 @@ The authenticated viewer is resolved by `SocialGraphRelationshipReadFacade` from
 
 Before querying, the application requires the host's explicit `canViewRelationshipContext` decision for the target profile and rejects a blocked viewer/target pair. This decision defaults to **false**; hosts must explicitly implement relationship-context visibility. Profile visibility alone does not automatically reveal a person's connections.
 
-Before returning the result, the application batch-checks visibility of every mutual Party and filters Parties blocked with the viewer in either direction. Missing visibility decisions are treated as hidden. No PII is returned.
+Before returning the result, the application batch-checks visibility of every mutual Party from both the viewer and profile owner's perspectives. It filters Parties blocked with either endpoint in either direction. Missing visibility decisions are treated as hidden. No PII is returned.
 
 Mute does not remove a Party from a mutual-connection preview; mute is a viewer-owned content-delivery preference, not a relationship-existence or profile-visibility rule.
 
