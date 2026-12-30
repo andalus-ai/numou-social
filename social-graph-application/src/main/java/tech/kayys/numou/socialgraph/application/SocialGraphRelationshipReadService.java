@@ -163,7 +163,7 @@ public final class SocialGraphRelationshipReadService {
                 .distinct()
                 .toList();
         if (candidates.isEmpty()) {
-            return Uni.createFrom().item(List.<SocialGraphMutualConnectionReadEntry>of());
+            return Uni.createFrom().item(List.<SocialGraphRelationshipReadEntry>of());
         }
         // Two page-level policy calls replace up to 2N sequential checks.
         return visibility.canViewProfiles(tenantId, viewer, candidates)
