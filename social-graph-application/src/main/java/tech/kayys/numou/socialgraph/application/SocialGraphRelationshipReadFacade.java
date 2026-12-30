@@ -5,8 +5,10 @@ import tech.kayys.numou.ecosystem.domain.party.IdentitySubjectRef;
 import tech.kayys.numou.ecosystem.domain.party.PartyId;
 import tech.kayys.numou.foundation.domain.tenant.TenantId;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Function;
 
 /**
  * Authenticated application boundary for relationship-list reads.
@@ -14,8 +16,7 @@ import java.util.Optional;
  * <p>Callers provide only the tenant and issuer/subject established by their
  * trusted security adapter. The viewer Party is always resolved from the
  * tenant-scoped Ecosystem identity association; it is never accepted as a
- * caller-controlled argument. Profile-owner visibility and block policy are
- * enforced by {@link SocialGraphRelationshipReadService}.</p>
+ * caller-controlled argument.</p>
  */
 public final class SocialGraphRelationshipReadFacade {
     private final SocialGraphActorResolver actors;
@@ -35,10 +36,7 @@ public final class SocialGraphRelationshipReadFacade {
                 viewer -> reads.following(viewer.tenantId(), viewer.partyId(), cursor, limit));
     }
 
-    /**
-     * Reads a profile owner's followers. The profile owner is only a target;
-     * the viewer is still derived from the verified identity association.
-     */
+    /** Reads a profile owner's followers; viewer identity is resolved from trusted context. */
     public Uni<SocialGraphRelationshipReadPage> followers(
             TenantId trustedTenant, IdentitySubjectRef authenticatedSubject,
             PartyId profileOwner, String cursor, int limit) {
@@ -47,10 +45,19 @@ public final class SocialGraphRelationshipReadFacade {
                 viewer -> reads.followers(viewer.tenantId(), viewer.partyId(), profileOwner, cursor, limit));
     }
 
-    private Uni<SocialGraphRelationshipReadPage> withViewer(
+    /** Reads a bounded, privacy-filtered mutual-connection preview. */
+    public Uni<List<SocialGraphMutualConnectionReadEntry>> mutualConnections(
+            TenantId trustedTenant, IdentitySubjectRef authenticatedSubject,
+            PartyId profileOwner, int limit) {
+        Objects.requireNonNull(profileOwner, "profileOwner cannot be null");
+        return withViewer(trustedTenant, authenticatedSubject,
+                viewer -> reads.mutualConnections(viewer.tenantId(), viewer.partyId(), profileOwner, limit));
+    }
+
+    private <T> Uni<T> withViewer(
             TenantId trustedTenant,
             IdentitySubjectRef authenticatedSubject,
-            java.util.function.Function<SocialGraphActor, Uni<SocialGraphRelationshipReadPage>> read) {
+            Function<SocialGraphActor, Uni<T>> read) {
         Objects.requireNonNull(trustedTenant, "trustedTenant cannot be null");
         Objects.requireNonNull(authenticatedSubject, "authenticatedSubject cannot be null");
         Objects.requireNonNull(read, "read cannot be null");
@@ -68,7 +75,7 @@ public final class SocialGraphRelationshipReadFacade {
                 });
     }
 
-    private static Uni<SocialGraphRelationshipReadPage> denied() {
+    private static <T> Uni<T> denied() {
         return Uni.createFrom().failure(new SocialGraphAccessDeniedException());
     }
 }
