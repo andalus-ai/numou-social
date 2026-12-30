@@ -1,95 +1,124 @@
-# ADR-001: Neo4j as a first-class Social Graph persistence backend
+# ADR-001: Social Graph persistence and first production scope
 
-- **Status:** Accepted for implementation
+- **Status:** Proposed — implementation decision pending adapter proof
 - **Date:** 2026-12-30
 - **Scope:** `numou-social/social-graph`
 - **Decision owners:** Numou Social maintainers
 
 ## Context
 
-Social Graph is a first-class capability of Numou Social. Its core workload is a continuously evolving graph of canonical Ecosystem Parties and their relationships: bilateral connection requests, directed follows, blocks and mutes. The graph is not merely an analytics projection. Product features need bounded relationship traversals, mutual-connection discovery and multi-hop queries as normal application workloads.
+The first consumer is Syirkah Preneur: a people-and-organization networking platform that needs dependable identity-linked relationships and privacy-aware relationship context. This is not a plan to reproduce Facebook or LinkedIn infrastructure.
 
-The current implementation provides a PostgreSQL/JDBC persistence adapter. Its transaction boundary intentionally includes graph aggregates, idempotency records, audit records and outbox events. The outbox dispatcher additionally has JDBC delivery, dead-letter, redrive and health adapters.
+The first product scope is deliberately bounded:
 
-A Neo4j implementation must not be added as a second independently writable copy of the graph. Doing so would create dual-write consistency gaps and leave it unclear which database answers authoritative social relationship queries.
+- connect requests with accept, reject, cancel and remove;
+- directed follow/unfollow;
+- block and mute with explicit, tested policy semantics;
+- bounded follower/following lists;
+- mutual connections and small, bounded relationship-context queries;
+- tenant isolation, authorization, visibility filtering, idempotency, audit and reliable event publication.
 
-## Decision
+Social Graph does not own Party profiles, identity credentials, organization membership, employment, commercial partnerships, content, messaging, feed ranking, or opportunity/deal lifecycles. Preneur composes those capabilities through public contracts. Content publishing belongs to `numou-content`; interactions, feed, community, discovery and moderation remain separate capabilities.
 
-1. **Neo4j is a first-class, authoritative persistence backend for Social Graph in a Neo4j deployment profile.** It stores the Social Graph aggregates and serves the application's relationship query and policy ports. Graph traversal is a normal read path, not a best-effort projection.
-2. **PostgreSQL/JDBC remains a fully supported alternative persistence profile.** A deployment selects one graph persistence profile. The application must not dual-write graph aggregates to both backends.
-3. **The selected backend owns the complete Social Graph transaction boundary.** In the Neo4j profile, graph aggregate changes, tenant-scoped idempotency, append-only audit and the corresponding outbox event must commit in one Neo4j transaction. The Neo4j profile must also provide its own outbox delivery, dead-letter/redrive and health adapters; it must not reuse JDBC outbox stores against a different database.
-4. **The domain and application layers remain storage-neutral.** Existing SPI ports are the contract. New graph traversal ports may be introduced only for product queries that cannot be expressed safely and efficiently through existing bounded query ports.
-5. **Canonical identity remains in Ecosystem.** Neo4j stores Party IDs and tenant-scoped graph references, not duplicate Party profiles or identity authority.
-6. **Tenant isolation is mandatory in every node key, relationship/edge key, uniqueness constraint and Cypher query.** A traversal must carry the tenant predicate throughout the path. No cross-tenant graph traversal is permitted.
-7. **Authorization and relationship policy remain application responsibilities.** Neo4j query results do not grant access. Block semantics remain symmetric at enforcement time; mute remains directional. The application continues to apply visibility and authorization policy before returning data.
-8. **Neo4j is optional at the product/deployment level.** The default PostgreSQL deployment must not require Neo4j, and the domain/application modules must not depend on the Neo4j driver.
+The current implementation has a PostgreSQL/JDBC adapter. Its unit of work executes a synchronous transaction callback on Mutiny's worker pool and includes graph aggregates, idempotency, audit and outbox writes on one physical database transaction. The JDBC outbox delivery, dead-letter, redrive and health adapters are also PostgreSQL-specific.
 
-## Graph model
+## Decision direction
 
-Use tenant-scoped Party nodes keyed by `(tenantId, partyId)`. Keep canonical Party data outside this module.
+1. **Keep the existing PostgreSQL profile as the supported baseline for the first Preneur rollout.** It is already implemented and provides the current transactional contract. Do not delay the initial networking capability on an unproven second persistence adapter.
+2. **Design Social Graph SPI to permit a first-class Neo4j authoritative profile.** Neo4j is a real graph persistence option, not merely an analytics requirement. However, it is not declared production-ready or selected as the default until the adapter passes the parity gates below.
+3. **A deployment selects exactly one authoritative graph persistence profile.** Never dual-write graph state to PostgreSQL and Neo4j. A rebuildable read projection is a separate, explicitly eventual-consistency design and is not part of this ADR.
+4. **The selected backend owns the complete transaction boundary.** In a Neo4j profile, graph mutations, tenant-scoped idempotency, append-only audit and corresponding outbox intent must commit atomically in Neo4j. Neo4j must also provide its own outbox delivery, operations/redrive and health adapters; JDBC outbox stores cannot be paired with a Neo4j graph transaction.
+5. **Keep domain and application layers storage-neutral.** No Neo4j driver types, Cypher, JDBC or vendor annotations may leak into domain or SPI.
+6. **Do not add generic/unbounded graph traversal APIs.** Add only bounded query contracts justified by concrete Preneur workflows, initially mutual connections and relationship context. Existing follower/following reads remain keyset-paginated.
+7. **Do not introduce Facebook-scale infrastructure in this phase.** No distributed graph sharding, ML ranking, large-scale feed fanout, global recommendation engine, or mandatory broker/cache/search cluster.
 
-Represent directed relationship edges with a stable edge identity and typed semantics (`FOLLOWS`, `BLOCKS`, `MUTES`). Because Neo4j does not provide relational-style uniqueness constraints on arbitrary relationship properties, enforce relationship identity and active-edge uniqueness through a uniquely constrained tenant-scoped edge node (or an equivalently race-safe model) connected to its source and target Party nodes. This also preserves removed relationship history and metadata without relying on unsafe `MERGE` assumptions.
+## Domain ownership and graph semantics
 
-Represent bilateral connection requests as a tenant-scoped `SocialConnection` aggregate with participant links. Preserve requester/recipient roles, state transitions, optimistic versioning and the open-pair uniqueness invariant. Do not model a pending request as two independent FOLLOW edges.
+Social Graph owns only social relationships:
 
-Required constraints and indexes must be created by versioned, idempotent Neo4j schema migrations. All graph lookups and mutations must include tenant scope, including relationship IDs and connection IDs.
+- `FOLLOWS`: directed; source follows target.
+- `BLOCKS`: stored as a directed assertion, enforced symmetrically by policy.
+- `MUTES`: directed and viewer-owned.
+- `CONNECTED_TO`: bilateral connection lifecycle, represented by the existing connection aggregate and its requester/recipient roles.
 
-## Transaction and outbox model
+A social follow is not employment, organization membership, supplier/customer status, a commercial partnership or a Syirkah contract. Those lifecycles remain authoritative in their owning Numou capabilities. Social Graph may consume carefully governed projections for discovery later, but must not become their source of truth.
 
-The Neo4j adapter must implement the existing `SocialGraphUnitOfWork` and `SocialGraphTransaction` contracts. It must atomically persist:
-- relationship and connection aggregate mutations;
-- idempotency fingerprints and command results;
-- append-only audit records;
-- outbox events emitted by the same command.
+Ecosystem `PartyId` remains the canonical person/organization reference. Social Graph stores references and relationship metadata only; it must not duplicate Party profiles or identity authority.
 
-The Neo4j deployment profile must implement the existing outbox delivery and operations ports against the same Neo4j database. Claiming must be bounded and concurrency-safe across service instances, with lease tokens/fencing, retry scheduling, dead-lettering and audited redrive. Delivery remains at-least-once; consumers deduplicate by event ID. The existing JDBC delivery and operations adapters remain paired with the JDBC persistence profile only.
+## Tenant and privacy model
 
-## Query model
+The first deployment may use a shared database, but every persisted record and every query is tenant-qualified. Tenant identity comes only from trusted host security context. Tenant membership and action authorization are distinct checks.
 
-The Neo4j adapter must implement existing bounded relationship queries and policy lookups. It may add graph traversal query ports for:
-- mutual connections;
-- bounded paths with a caller-specified maximum depth;
-- privacy-aware discovery candidates;
-- shared-neighbor and relationship-context queries.
+For Neo4j, tenant scope must be carried through every node identity, edge identity, uniqueness constraint, mutation and traversal. Every path must constrain both endpoints and every traversed relationship to the same tenant. A graph path, Party ID, relationship ID or cursor is never authorization.
 
-Every traversal must:
-- require tenant ID and bounded depth/result limits;
-- return stable keyset pagination or an explicitly bounded page contract;
-- exclude blocked pairs according to application policy;
-- avoid unbounded `[*]` path patterns and unbounded result materialization;
-- return Party IDs and relationship metadata, not copied Party profile data.
+The application must apply fail-closed authorization, profile visibility/consent policy and symmetric block filtering before returning relationship data. Mute remains directional. Counts and mutual-connection results can reveal private relationships and therefore require explicit visibility policy; they are not automatically public.
 
-## Operational and security requirements
+The initial tenancy model is shared-database tenant partitioning. Per-tenant databases or dedicated large-tenant isolation are future deployment options, not assumptions in the first implementation. Any future partitioning design must preserve uniqueness, transaction boundaries and cross-tenant non-disclosure.
 
-- Use the official Neo4j Java driver behind the persistence module; do not leak driver types into SPI/domain.
-- Keep driver sessions/transactions scoped to one unit of work and close them deterministically.
-- Run blocking driver operations on a worker executor if the synchronous driver is used; never block an event loop.
-- Use parameterized Cypher exclusively.
-- Define connection pool, transaction timeout, retry and shutdown behavior in the optional runtime integration.
-- Expose payload-free operational health and metrics with bounded cardinality.
-- Provide a full rebuild/export path only as an explicit migration/maintenance operation, not as a normal dual-write mechanism.
-- Integration tests must use a real Neo4j container and cover tenant isolation, concurrent active-edge uniqueness, optimistic conflicts, idempotency, atomic audit/outbox writes, policy semantics and bounded traversals.
+## Neo4j model: hypothesis to validate
 
-## Consequences
+A candidate model uses tenant-scoped Party nodes and a uniquely constrained relationship/edge aggregate node linked to source and target Party nodes. This can represent stable relationship identity, lifecycle/history and tenant-scoped uniqueness without assuming that arbitrary Neo4j relationship properties have relational unique constraints.
 
-### Positive
-- The social network's graph is stored and queried natively.
-- Multi-hop and mutual-relationship workloads have a natural execution model.
-- The existing PostgreSQL deployment remains available for smaller or simpler installations.
-- No cross-database dual-write consistency problem is introduced.
+Bilateral connections remain a separate aggregate with requester/recipient roles and an open-pair uniqueness invariant. A pending request must not be represented as two independent follow edges.
 
-### Trade-offs
-- Neo4j deployments operate a graph database and need graph-specific backup, restore, migration and capacity practices.
-- The Neo4j adapter must reproduce the complete transactional guarantees of the current JDBC adapter; a read-only projection is not sufficient.
-- Outbox delivery/operations need a backend-specific implementation to preserve the single-database transaction boundary.
+This model is a design hypothesis, not a proven implementation. Before adopting it, build a small real-Neo4j prototype and test concurrent creation/removal, duplicate prevention, tenant-qualified traversal plans, index usage and realistic query latency. Compare it with direct typed relationships plus a separately constrained identity/guard node. Choose the simplest model that proves race-safe invariants and acceptable query plans.
+
+All schema constraints and indexes must be versioned, repeatable migrations. Cypher must be parameterized. Queries must have explicit depth and result bounds; no unrestricted variable-length paths or unbounded result materialization.
+
+## Transaction and runtime compatibility
+
+The existing `SocialGraphUnitOfWork` has a synchronous callback (`Function<SocialGraphTransaction, T>`) wrapped in a Mutiny `Uni`. The JDBC adapter runs blocking work on a worker pool. A Neo4j implementation must respect this contract:
+
+- use a synchronous Neo4j transaction inside a worker-thread execution path, or propose and separately review a genuinely asynchronous SPI redesign;
+- never block an event-loop thread;
+- keep one driver session/transaction scoped to one unit of work and close it deterministically;
+- do not return lazy database-backed values beyond the transaction callback;
+- retry only failures known to be safe to retry, and rerun the complete idempotent transaction where required;
+- prove aggregate mutation, idempotency, audit and outbox atomicity with rollback tests.
+
+Do not force the current JDBC outbox delivery implementation onto Neo4j. A Neo4j profile needs bounded concurrent claims, lease/fencing semantics, aggregate ordering, retries, dead-lettering, audited redrive and payload-free health with behavior equivalent to the supported contract. Delivery remains at-least-once; consumers deduplicate by event ID.
+
+## First release architecture
+
+The initial product path is:
+
+1. Ecosystem identity resolution supplies the canonical Party reference.
+2. Security supplies verified tenant/actor context and fail-closed authorization.
+3. Social Graph handles connection/follow/block/mute commands and privacy-aware relationship reads.
+4. Social Graph emits versioned outbox events atomically with state changes.
+5. Preneur consumes public Social Graph contracts/events to support networking, introductions and opportunity context.
+6. Content and other social capabilities remain independently owned and integrate through public contracts.
+
+PostgreSQL is the first rollout profile. Neo4j can replace it as the authoritative graph backend only after it passes the parity gates; the application must not change behavior based on which backend is selected.
+
+## Neo4j acceptance gates
+
+A Neo4j adapter is not complete when it merely compiles or can read a graph. Before a production profile is enabled, CI must use a real Neo4j container and verify:
+
+- all existing connection and relationship lifecycle behavior;
+- tenant isolation for reads, writes, idempotency and every traversal;
+- race-safe uniqueness under concurrent duplicate commands;
+- optimistic concurrency and deterministic conflict handling;
+- atomic commit and rollback of graph state, idempotency, audit and outbox;
+- parity for bounded follower/following and policy queries;
+- bounded mutual-connection queries with privacy/block filtering;
+- outbox claim leases, fencing, ordering, retries, dead-letter and audited redrive across concurrent workers;
+- schema migration from an empty database and from the previous schema version;
+- driver pool limits, transaction timeouts, shutdown and failure recovery;
+- load tests with realistic degree distributions, including high-degree Parties.
+
+The deployment must fail fast if both JDBC and Neo4j authoritative adapters are activated together. Backup/restore and disaster-recovery procedures must be documented and exercised before production.
 
 ## Implementation sequence
 
-1. Add an optional `social-graph-persistence-neo4j` module and versioned graph schema constraints.
-2. Implement `SocialGraphUnitOfWork` / `SocialGraphTransaction` and existing relationship query/policy ports.
-3. Implement Neo4j-backed outbox delivery, operations, dead-letter redrive and health ports in the same module.
-4. Add Testcontainers integration coverage for Neo4j, including multi-instance lease and concurrency cases.
-5. Add explicit deployment profile selection and documentation; fail fast if both JDBC and Neo4j adapters are accidentally activated as competing beans.
-6. Add only the bounded graph traversal APIs required by Social Discovery / Preneur use cases.
+1. Keep the current PostgreSQL networking capability stable and use it for the first Preneur integration.
+2. Add contract-level tests that define backend-independent behavior for relationship lifecycle, policies, queries and outbox semantics.
+3. Prototype and benchmark the candidate Neo4j model against the first real Preneur query set.
+4. Implement the Neo4j persistence adapter only after the model and transaction compatibility are proven.
+5. Implement Neo4j-native outbox delivery/operations/health and run the complete acceptance suite.
+6. Enable Neo4j as an explicit deployment profile; retain PostgreSQL as an alternative. Never dual-write.
+7. Add further graph queries only when a concrete Preneur/social-network use case requires them and privacy policy is defined.
 
-The Neo4j adapter is complete only when steps 1-5 pass CI. A module skeleton or a read-only graph projection does not satisfy this ADR.
+## Consequences
+
+This approach gives Preneur a practical networking foundation now, preserves the option to use Neo4j as the actual authoritative graph engine, and avoids prematurely committing the product to an unverified data model or a distributed architecture it does not yet need. It also makes the cost of a Neo4j profile explicit: full transactional and operational parity, not just graph-shaped storage.
