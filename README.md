@@ -42,7 +42,7 @@ Social Graph does not own Party profiles, identity credentials, organization mem
 
 ## Security boundary
 
-A host must authenticate requests and derive tenant, issuer and subject only from verified security context. Never accept them from request bodies, headers or query parameters as caller-controlled identity. The host must provide a fail-closed `SocialGraphAuthorizationPort` that verifies tenant membership and action permission, plus an authoritative profile visibility provider for relationship reads.
+A host must authenticate requests and derive tenant, issuer and subject only from verified security context. Never accept them from request bodies, headers or query parameters as caller-controlled identity. The host must provide a fail-closed `SocialGraphAuthorizationPort` that verifies tenant membership and action permission, plus authoritative profile visibility and an explicit relationship-context visibility provider. Mutual-connection previews remain hidden unless the host opts in through `canViewRelationshipContext`.
 
 Do not equate `UserId`, `PersonRef`, `OrganizationId`, driver IDs or other domain identifiers with `PartyId` based on UUID equality. Use explicit Ecosystem associations.
 
