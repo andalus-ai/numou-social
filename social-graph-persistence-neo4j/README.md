@@ -10,7 +10,7 @@ Against a real Neo4j 5.26 container, the integration tests verify:
 
 - composite uniqueness for Party identity within a tenant;
 - composite uniqueness for relationship aggregate identity within a tenant;
-- identical Party and relationship identifiers can exist in different tenants;\n- concurrent forward and reverse connection requests, after canonical endpoint ordering, converge on one tenant-scoped `SocialConnectionPair` node under a composite uniqueness constraint;
+- identical Party and relationship identifiers can exist in different tenants;\n- concurrent forward and reverse connection requests, after canonical endpoint ordering, converge on one tenant-scoped `SocialConnectionPair` node under a composite uniqueness constraint;\n- a narrowly scoped compare-and-set proof serializes competing `PENDING` → `ACTIVE` and `PENDING` → `CANCELLED` transitions on one connection request, allowing exactly one winner for expected version 0 and incrementing the version once;
 - a traversal is tenant-qualified at the source Party, relationship aggregate,
   and target Party, preventing a cross-tenant path from being returned.
 
@@ -23,7 +23,7 @@ final schema decision.
 
 This proof does not establish:
 
-- a complete active relationship lifecycle (pending/accepted/removed), endpoint authorization, or idempotent command semantics;\n- race-safety beyond the narrow concurrent `MERGE` identity proof (for example, concurrent state transitions, acceptance races, or stale-write prevention);
+- a complete active relationship lifecycle (pending/accepted/removed), endpoint authorization, or idempotent command semantics;\n- full domain lifecycle parity: the concurrency proof covers only one `PENDING` accept-vs-cancel race, not every transition, actor authorization, retries, or stale-write handling across the complete command path;
 - transactional parity for domain aggregates, idempotency, audit and outbox;
 - optimistic concurrency or retry behavior;
 - graph query parity for FOLLOW, BLOCK, MUTE, connection lifecycle, follower /
