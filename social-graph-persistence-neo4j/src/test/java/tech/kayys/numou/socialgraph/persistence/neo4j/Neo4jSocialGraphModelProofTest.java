@@ -184,6 +184,91 @@ class Neo4jSocialGraphModelProofTest {
         }
     }
 
+    @Test
+    void concurrentAcceptAndCancelAllowOnlyOneTransitionFromExpectedVersion() throws Exception {
+        String tenantId = "tenant-lifecycle-" + UUID.randomUUID();
+        String connectionId = "connection-" + UUID.randomUUID();
+
+        try (Driver driver = driver();
+             ExecutorService executor = Executors.newFixedThreadPool(2);
+             Session setup = driver.session()) {
+            installConstraints(setup);
+            setup.run("""
+                    CREATE CONSTRAINT social_connection_request_tenant_identity IF NOT EXISTS
+                    FOR (request:SocialConnectionRequest)
+                    REQUIRE (request.tenantId, request.connectionId) IS UNIQUE
+                    """).consume();
+            setup.run("""
+                    CREATE (:SocialConnectionRequest {
+                        tenantId: $tenantId,
+                        connectionId: $connectionId,
+                        requesterPartyId: 'requester',
+                        recipientPartyId: 'recipient',
+                        status: 'PENDING',
+                        version: 0
+                    })
+                    """, org.neo4j.driver.Values.parameters(
+                    "tenantId", tenantId, "connectionId", connectionId)).consume();
+
+            CountDownLatch ready = new CountDownLatch(2);
+            CountDownLatch start = new CountDownLatch(1);
+            Future<Boolean> accept = executor.submit(() -> transition(
+                    driver, tenantId, connectionId, "ACTIVE", ready, start));
+            Future<Boolean> cancel = executor.submit(() -> transition(
+                    driver, tenantId, connectionId, "CANCELLED", ready, start));
+
+            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+
+            boolean acceptWon = accept.get(30, TimeUnit.SECONDS);
+            boolean cancelWon = cancel.get(30, TimeUnit.SECONDS);
+            assertThat(List.of(acceptWon, cancelWon)).containsExactlyInAnyOrder(true, false);
+
+            try (Session verify = driver.session()) {
+                var state = verify.run("""
+                        MATCH (request:SocialConnectionRequest {
+                            tenantId: $tenantId, connectionId: $connectionId
+                        })
+                        RETURN request.status AS status, request.version AS version
+                        """, org.neo4j.driver.Values.parameters(
+                        "tenantId", tenantId, "connectionId", connectionId)).single();
+                assertThat(state.get("status").asString())
+                        .isIn("ACTIVE", "CANCELLED");
+                assertThat(state.get("version").asInt()).isEqualTo(1);
+            }
+        }
+    }
+
+    private static boolean transition(Driver driver, String tenantId, String connectionId,
+            String targetStatus, CountDownLatch ready, CountDownLatch start) throws Exception {
+        ready.countDown();
+        if (!start.await(10, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("Timed out waiting for lifecycle concurrency barrier");
+        }
+        try (Session session = driver.session()) {
+            return session.executeWrite(tx -> tx.run("""
+                    MATCH (request:SocialConnectionRequest {
+                        tenantId: $tenantId, connectionId: $connectionId
+                    })
+                    // Acquire the node write lock before evaluating the expected state/version.
+                    SET request.__commandLock = randomUUID()
+                    WITH request
+                    WITH request,
+                         request.status = 'PENDING' AND request.version = 0 AS canTransition
+                    FOREACH (_ IN CASE WHEN canTransition THEN [1] ELSE [] END |
+                        SET request.status = $targetStatus,
+                            request.version = request.version + 1
+                    )
+                    REMOVE request.__commandLock
+                    RETURN canTransition AS transitioned
+                    """, org.neo4j.driver.Values.parameters(
+                    "tenantId", tenantId,
+                    "connectionId", connectionId,
+                    "targetStatus", targetStatus))
+                    .single().get("transitioned").asBoolean());
+        }
+    }
+
     private static String canonicalLeft(String first, String second) {
         return first.compareTo(second) <= 0 ? first : second;
     }
