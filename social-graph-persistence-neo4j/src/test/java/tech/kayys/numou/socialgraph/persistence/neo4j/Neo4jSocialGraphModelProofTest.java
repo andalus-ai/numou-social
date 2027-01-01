@@ -255,7 +255,7 @@ class Neo4jSocialGraphModelProofTest {
                     WITH request
                     WITH request,
                          request.status = 'PENDING' AND request.version = 0 AS canTransition
-                    FOREACH (_ IN CASE WHEN canTransition THEN [1] ELSE [] END |
+                    FOREACH (ignored IN CASE WHEN canTransition THEN [1] ELSE [] END |
                         SET request.status = $targetStatus,
                             request.version = request.version + 1
                     )
