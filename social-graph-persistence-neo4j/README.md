@@ -10,7 +10,7 @@ Against a real Neo4j 5.26 container, the integration tests verify:
 
 - composite uniqueness for Party identity within a tenant;
 - composite uniqueness for relationship aggregate identity within a tenant;
-- identical Party and relationship identifiers can exist in different tenants;
+- identical Party and relationship identifiers can exist in different tenants;\n- concurrent forward and reverse connection requests, after canonical endpoint ordering, converge on one tenant-scoped `SocialConnectionPair` node under a composite uniqueness constraint;
 - a traversal is tenant-qualified at the source Party, relationship aggregate,
   and target Party, preventing a cross-tenant path from being returned.
 
@@ -23,7 +23,7 @@ final schema decision.
 
 This proof does not establish:
 
-- active relationship uniqueness or race-safe connection-pair lifecycle;
+- a complete active relationship lifecycle (pending/accepted/removed), endpoint authorization, or idempotent command semantics;\n- race-safety beyond the narrow concurrent `MERGE` identity proof (for example, concurrent state transitions, acceptance races, or stale-write prevention);
 - transactional parity for domain aggregates, idempotency, audit and outbox;
 - optimistic concurrency or retry behavior;
 - graph query parity for FOLLOW, BLOCK, MUTE, connection lifecycle, follower /
