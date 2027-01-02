@@ -122,7 +122,7 @@ class Neo4jSocialGraphModelProofTest {
         String rightPartyId = canonicalRight(partyA, partyB);
 
         try (Driver driver = driver();
-             ExecutorService executor = Executors.newFixedThreadPool(12)) {
+             ExecutorService executor = Executors.newFixedThreadPool(requestCount)) {
             try (Session setup = driver.session()) {
                 installConstraints(setup);
             }
